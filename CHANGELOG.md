@@ -18,3 +18,5 @@ Later that day, after a security review:
 - command-guard 1.0.1: a quoted `>` no longer hides the words after it. A push counts as a push to `main` if an earlier
   branch switch may have failed. Folders on the network are never opened.
 - window-guard 1.0.1: reads redirects the same way.
+- command-guard 1.0.2: a switch to `main` counts for a later push in any folder. A switch in a pipe or in the background
+  doesn't hide the branch from before.

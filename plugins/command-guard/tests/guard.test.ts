@@ -261,9 +261,22 @@ describe("options", () => {
       "git switch -c fix; git push -f",
       "git switch - && git push -f",
       "git -C other switch fix && git push -f",
+      "git switch -c fix | cat && git push -f",
+      "git switch fix & git push -f",
+      "git switch fix || git push -f",
     ])
       expect([command, blocked(command, "bash", onMain)]).toEqual([command, "force-push"]);
     expect(blocked("git switch fix && git push -f", "bash", onMain)).toBeUndefined();
+    expect(blocked("git switch fix && git push -f 2>&1", "bash", onMain)).toBeUndefined();
+    const onTopic = { branches: new Map([["", "topic"]]) };
+    for (const command of [
+      "git -C . switch main && git push -f",
+      "git switch main && git -C . push -f",
+      "git switch main; cd . && git push -f",
+      "git switch main; git checkout x; git push -f",
+    ])
+      expect([command, blocked(command, "bash", onTopic)]).toEqual([command, "force-push"]);
+    expect(blocked("git switch main && git pull && git switch topic && git push -f", "bash", onTopic)).toBeUndefined();
   });
   test("a network folder is never opened, and its branch counts as main", () => {
     for (const command of [

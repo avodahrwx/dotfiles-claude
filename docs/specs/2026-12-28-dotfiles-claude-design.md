@@ -336,7 +336,8 @@ avodahrwx = "avodahrwx/dotfiles-claude"
 Three hooks become mods, `notify` becomes a shell hook, and `code-quality` stays in Python (D7, D16).
 
 - **code-quality:** needs Python 3.12 or later. A `python` option names the program, because its name differs between
-  systems, and the setup script fills it in. `trusted_folders` lists the folders whose projects may run code,
+  systems, and the setup script fills it in. `trusted_folders` lists the folders whose projects may run code
+  or make TypeScript open network paths,
   separated as in `PATH`. It starts
   empty, so by default no project's code runs. Everything it remembers moves to the plugin's data folder. Finding and stopping
   programs gets a macOS and Linux version.

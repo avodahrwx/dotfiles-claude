@@ -1,6 +1,6 @@
 {
   "name": "command-guard",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Stops shell commands that skip commit signing or hooks, force-push the main branch, delete a home or root folder, or leave a stale Git lock.",
   "author": { "name": "avodahrwx" },
   "license": "MIT",

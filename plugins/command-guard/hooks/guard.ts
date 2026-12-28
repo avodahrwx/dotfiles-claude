@@ -33,9 +33,9 @@ export function check(command: string, shell: Shell, options: Options): Finding 
       reason: "This matches the user's own pattern for commands to stop. Ask the user before trying another way.",
     };
   }
-  for (const { parts, shell: inner, folder, chosen } of trace(command, shell)) {
-    const actual = isNetwork(folder) ? "main" : options.branches.get(folder);
-    const branches = [chosen?.name, chosen?.isCertain ? undefined : actual].filter((b) => b !== undefined);
+  for (const { parts, shell: inner, folder, switched, isCertain } of trace(command, shell)) {
+    const actual = isNetwork(folder) ? "main" : (options.branches.get(folder) ?? "");
+    const branches = isCertain ? switched : [...switched, actual];
     const found = findRule(parts, inner, options.off, branches);
     if (found) return { rule: found, reason: REASONS[found] };
   }
@@ -53,30 +53,32 @@ function isNetwork(folder: string): boolean {
   return /^[\\/]{2}/.test(folder);
 }
 
-/** A branch that an earlier command switches to. If that may not work, the branch from before counts too. */
-type Chosen = { name: string; isCertain: boolean };
+/** The folder a command runs in, and the branches that earlier commands may have switched to. */
+type Place = { folder: string; switched: string[]; isCertain: boolean };
 
-/** Adds the folder each command runs in, and the branch if an earlier command chose it. */
-function trace(command: string, shell: Shell): (Command & { folder: string; chosen: Chosen | undefined })[] {
+function trace(command: string, shell: Shell): (Command & Place)[] {
+  // With nothing but `&&` between the commands, a push only runs if the switch before it worked.
+  const stops = !/[;\n|]|(^|[^&>])&(?![&>])/.test(command);
   let current = "";
-  let chosen: Chosen | undefined;
-  // After `&&`, the push only runs if the switch worked.
-  const stops = !/[;\n]|\|\|/.test(command);
+  // Two names can mean the same folder, so a switch counts for every folder.
+  let switched: string[] = [];
+  let isCertain = false;
   return commands(command, shell).map((c) => {
     const words = c.parts[0] ?? [];
     if (/^(cd|chdir|pushd|sl|set-location|push-location)$/.test(program(words))) {
       current = join(current, words.slice(1).find((w) => !w.startsWith("-")) ?? "~");
-      chosen = undefined;
+      isCertain = false;
     }
     const git = readGit(words);
-    if (git?.folder) return { ...c, folder: join(current, git.folder), chosen: undefined };
-    if (git?.command === "switch" || git?.command === "checkout") {
-      const name = chosenBranch(git.args);
+    const folder = git?.folder ? join(current, git.folder) : current;
+    const name = git && /^(switch|checkout)$/.test(git.command) ? chosenBranch(git.args) : undefined;
+    if (git && name !== undefined) {
       // `git checkout x` may also restore a file, and `-` is whatever branch came before.
-      const isBranch = git.command === "switch" || git.args.length > 1;
-      if (name !== undefined) chosen = { name, isCertain: stops && isBranch && /^[^-@]/.test(name) };
+      const isBranch = (git.command === "switch" || git.args.length > 1) && /^[^-@]/.test(name);
+      isCertain = stops && isBranch && git.folder === "";
+      switched = isCertain ? [name] : [...switched, name];
     }
-    return { ...c, folder: current, chosen };
+    return { ...c, folder, switched, isCertain: isCertain && folder === current };
   });
 }
 
