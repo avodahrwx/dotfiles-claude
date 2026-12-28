@@ -14,6 +14,10 @@ export type Command = { parts: string[][]; shell: Shell };
 const OUTPUT = "$()";
 const HEREDOC = /^<<(-?)[ \t]*(?:(['"])(.+?)\2|\\?([\w.-]+))/;
 const SPACE = /\s/;
+// Stand for `<` and `>` outside quotes, so that a quoted one isn't taken for a redirect.
+const IN = "\uE000";
+const OUT = "\uE001";
+const REDIRECT = /^(\d*|&|\*)(\uE001\uE001?|\uE000{1,3})/;
 const MAX_DEPTH = 5;
 
 class Splitter {
@@ -26,10 +30,10 @@ class Splitter {
   private at = 0;
   private readonly isPowerShell: boolean;
 
-  constructor(
-    private readonly text: string,
-    shell: Shell,
-  ) {
+  private readonly text: string;
+
+  constructor(text: string, shell: Shell) {
+    this.text = text.replaceAll(/[\uE000\uE001]/g, "?");
     this.isPowerShell = shell === "powershell";
   }
 
@@ -55,8 +59,19 @@ class Splitter {
     if (this.startsWith("$(")) return this.substitution();
     if (c === "(" && this.isPowerShell) return this.nested(1, ")");
     if (c === "`" && !this.isPowerShell) return this.nested(1, "`");
-    if (!this.special(c) && !this.operator(c)) this.add(c);
+    if (!this.special(c) && !this.operator(c)) this.plain(c);
     return true;
+  }
+
+  private plain(c: string): void {
+    if (c !== "<" && c !== ">") {
+      this.add(c);
+      return;
+    }
+    // In `a>b` the word ends at the arrow. In `2>b` and `>>b` it doesn't.
+    if (!/^(\d*|&|\*)[\uE000\uE001]*$/.test(this.word ?? "")) this.endWord();
+    this.word = (this.word ?? "") + (c === "<" ? IN : OUT);
+    this.at += 1;
   }
 
   private startsWith(text: string): boolean {
@@ -124,6 +139,7 @@ class Splitter {
 
   private ampersand(next: string): boolean {
     // `2>&1` and `&> file` send output somewhere. They don't end the command.
+    if (next === ">") this.endWord();
     if (this.text.charAt(this.at - 1) === ">" || next === ">") return false;
     this.endCommand();
     this.at += next === "&" ? 2 : 1;
@@ -294,12 +310,16 @@ class Splitter {
 
 /** Returns every pipeline as it's written, the ones inside `$(…)` first. */
 export function split(text: string, shell: Shell): string[][][] {
-  return new Splitter(text, shell).run();
+  return new Splitter(text, shell).run().map((pipeline) => pipeline.map((words) => words.map(withArrows)));
+}
+
+function withArrows(word: string): string {
+  return word.replaceAll(IN, "<").replaceAll(OUT, ">");
 }
 
 /** Returns every pipeline that would run, without `sudo` and the like, and with what `bash -c "…"` runs. */
 export function commands(text: string, shell: Shell, depth = 0): Command[] {
-  return split(text, shell).flatMap((pipeline) => {
+  return new Splitter(text, shell).run().flatMap((pipeline) => {
     const parts = pipeline.map((words) => withoutPrefix(withoutRedirects(words)));
     const inner = depth < MAX_DEPTH ? parts.map(innerCommand).filter((x) => x !== undefined) : [];
     return [{ parts, shell }, ...inner.flatMap((x) => commands(x.text, x.shell, depth + 1))];
@@ -318,8 +338,9 @@ function withoutRedirects(words: string[]): string[] {
   const kept: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i] ?? "";
-    if (/^(\d*|&|\*)(>>?|<{1,3})$/.test(word)) i += 1;
-    else if (!/^(\d*|&|\*)(>>?|<{1,3})./.test(word)) kept.push(word);
+    const arrow = REDIRECT.exec(word);
+    if (!arrow) kept.push(withArrows(word));
+    else if (arrow[0] === word) i += 1;
   }
   return kept;
 }

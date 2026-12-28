@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Sequence
+    from collections.abc import Container, Mapping, Sequence
 
     from cq.settings import Settings
 
@@ -61,13 +61,14 @@ def _is_program(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def run(
+def run(  # noqa: PLR0913 - what a process needs, all by name
     argv: Sequence[str | Path],
     *,
     cwd: Path,
     timeout: float,
     stdin: str | None = None,
     ok: Container[int] = (0, 1),
+    env: Mapping[str, str] | None = None,
 ) -> Result:
     """Run a program and return its output as text, with newlines untouched."""
     tool = Path(argv[0]).stem
@@ -75,7 +76,7 @@ def run(
         process = subprocess.Popen(  # noqa: S603 - absolute paths from find_tool, no shell
             [str(a) for a in argv],
             cwd=cwd,
-            env=os.environ | NO_DIALOGS,
+            env={**os.environ, **NO_DIALOGS, **(env or {})},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

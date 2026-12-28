@@ -97,7 +97,9 @@ class Formatter:
     def _run(self, argv: list[Path | str], text: str, path: Path, s: Settings) -> Result:
         if self.name == "qmlformat":
             return _run_on_a_copy(argv, text, path, self.config(path, s), s)
-        return run(argv, cwd=path.parent, timeout=s.time_left(), stdin=text, ok=range(256))
+        # A repo's rust-toolchain file can name a folder with its own programs. This makes rustup ignore it.
+        env = {} if is_trusted(path, s) else {"RUSTUP_TOOLCHAIN": "stable"}
+        return run(argv, cwd=path.parent, timeout=s.time_left(), stdin=text, ok=range(256), env=env)
 
 
 def _first_line(text: str) -> str:
@@ -160,11 +162,7 @@ def _rustfmt(path: Path, _config: Path | None, s: Settings) -> list[str]:
         if isinstance(found, str):
             edition = as_str(found)
             break
-    # A repo's rust-toolchain file can name a folder with its own programs. Only rustup reads it.
-    program = find_tool("rustfmt", s, repo=repo_root(path, s))
-    uses_rustup = any(program.with_name(x).exists() for x in ("rustup", "rustup.exe"))
-    toolchain = ["+stable"] if uses_rustup and not is_trusted(path, s) else []
-    return [*toolchain, "--edition", edition]
+    return ["--edition", edition]
 
 
 def _clang(path: Path, config: Path | None, _s: Settings) -> list[str]:

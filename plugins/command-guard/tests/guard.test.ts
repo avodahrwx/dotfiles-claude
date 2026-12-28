@@ -82,6 +82,13 @@ describe("commands", () => {
   });
   test("output sent to a file isn't an argument", () => {
     expect(commands("a b 2>&1 > c 2>/dev/null &>> d", "bash")[0]?.parts).toEqual([["a", "b"]]);
+    expect(commands("a b>c >d>e", "bash")[0]?.parts).toEqual([["a", "b"]]);
+    expect(commands("a b&>c", "bash")[0]?.parts).toEqual([["a", "b"]]);
+    expect(commands("a b *> c", "powershell")[0]?.parts).toEqual([["a", "b"]]);
+  });
+  test("a quoted arrow is a word like any other", () => {
+    expect(commands("a '>' b \">x\" \\> c", "bash")[0]?.parts).toEqual([["a", ">", "b", ">x", ">", "c"]]);
+    expect(commands("a '>' b", "powershell")[0]?.parts).toEqual([["a", ">", "b"]]);
   });
 });
 
@@ -196,6 +203,8 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["sudo -u someone rm -rf /home/someone"],
       ["rm -rf /root"],
       ["rm -rf /mnt/c"],
+      ["rm -rf '>' /"],
+      ["rm -rf ~>log"],
       ["rm -rf /mnt/c/Users/me"],
       ["Remove-Item ~,C:\\x -Recurse", "powershell"],
       ["Remove-Item -Recurse:$true ~", "powershell"],
@@ -243,6 +252,30 @@ describe("options", () => {
     expect(blocked("git switch -c fix && git push -f", "bash", onMain)).toBeUndefined();
     expect(blocked("git checkout main && git push -f")).toBe("force-push");
     expect(blocked("git checkout -- main && git push -f")).toBeUndefined();
+  });
+  test("a branch that may not have been chosen doesn't hide the real one", () => {
+    const onMain = { branches: new Map([["", "main"]]) };
+    for (const command of [
+      "git checkout src && git push -f",
+      "git switch fix; git push -f",
+      "git switch -c fix; git push -f",
+      "git switch - && git push -f",
+      "git -C other switch fix && git push -f",
+    ])
+      expect([command, blocked(command, "bash", onMain)]).toEqual([command, "force-push"]);
+    expect(blocked("git switch fix && git push -f", "bash", onMain)).toBeUndefined();
+  });
+  test("a network folder is never opened, and its branch counts as main", () => {
+    for (const command of [
+      "cd //host/share && git push -f",
+      "git -C //host/share push -f",
+      "git -C '\\\\host\\share' push -f",
+      "cd //host/share && cd x && git push -f",
+    ]) {
+      expect([command, pushFolders(command, "bash")]).toEqual([command, []]);
+      expect(blocked(command)).toBe("force-push");
+    }
+    expect(pushFolders("cd / && git -C x push -f", "bash")).toEqual(["/x"]);
   });
   test("the branch is the one in the folder of the push", () => {
     const there = {

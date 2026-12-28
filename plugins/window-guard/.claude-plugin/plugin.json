@@ -1,6 +1,6 @@
 {
   "name": "window-guard",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Asks before Claude runs a command that opens a window, so it can't take the keyboard while you type.",
   "author": { "name": "avodahrwx" },
   "license": "MIT",

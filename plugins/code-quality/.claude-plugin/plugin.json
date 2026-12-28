@@ -1,6 +1,6 @@
 {
   "name": "code-quality",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Formats and lints every file Claude edits, and type-checks at the end of a turn. Claude fixes what it broke.",
   "author": { "name": "avodahrwx" },
   "license": "MIT",

@@ -22,7 +22,7 @@ from cq.settings import Settings
 from cq.tools import Result, ToolError, find_tool, run
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 PLUGIN = Path(hook.__file__).resolve().parent
 OPTIONS = ("TRUSTED_FOLDERS", "QML_IMPORT_PATHS")
@@ -175,15 +175,11 @@ def test_a_reference_outside_the_project_is_never_opened(repo: Path, settings: S
     assert tsc(repo, settings) == [repo / "tsconfig.json", repo / "lib" / "tsconfig.json"]
 
 
-@pytest.mark.parametrize("path", ["//host/share/a", r"\\\\host\\share", r"\u005c\u005chost\\a", r"\/\/host/a"])
-def test_tsc_is_skipped_for_a_network_path_in_an_untrusted_project(
-    repo: Path, settings: Settings, untrusted_settings: Settings, path: str
-) -> None:
-    write(repo / "tsconfig.json", '{"extends": "./base", // a comment\n "files": []}')
-    write(repo / "base.json", f'{{"compilerOptions": {{"typeRoots": ["{path}"]}}}}')
-    with pytest.raises(ToolError, match="network"):
-        tsc(repo, untrusted_settings)
-    assert tsc(repo, settings) == [repo / "tsconfig.json"]
+def test_tsc_is_only_for_trusted_projects(repo: Path, settings: Settings, untrusted_settings: Settings) -> None:
+    write(repo / "tsconfig.json", "{}")
+    check = next(c for c in checks.CHECKS if c.name == "tsc")
+    assert check.root(repo / "a.ts", untrusted_settings) is None
+    assert check.root(repo / "a.ts", settings) == repo
 
 
 def test_typescript_from_npm_runs_through_node(
@@ -209,13 +205,25 @@ def test_typescript_from_npm_runs_through_node(
     assert [Path(x) for x in seen[:2]] == [node, script]
 
 
-@pytest.mark.parametrize("neighbour", ["rustup", "cargo"])
-def test_a_toolchain_is_named_only_for_rustup(
-    repo: Path, untrusted_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, neighbour: str
+def test_a_project_you_do_not_trust_never_chooses_the_toolchain(
+    repo: Path, settings: Settings, untrusted_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    program = write(tmp_path / "rust" / "rustfmt", "")
-    write(program.with_name(neighbour), "")
-    monkeypatch.setattr(formatters, "find_tool", lambda *_a, **_k: program)
-    formatter = formatters.pick_formatter(repo / "a.rs", untrusted_settings)
-    assert formatter is not None
-    assert ("+stable" in formatter.arguments(repo / "a.rs", None, untrusted_settings)) is (neighbour == "rustup")
+    seen: list[str | None] = []
+
+    def fake_run(_argv: Sequence[str | Path], *, env: Mapping[str, str], **_kw: object) -> Result:
+        seen.append(env.get("RUSTUP_TOOLCHAIN"))
+        return Result(0, "x", "")
+
+    monkeypatch.setattr(formatters, "find_tool", lambda *_a, **_k: tmp_path / "rustfmt")
+    monkeypatch.setattr(formatters, "run", fake_run)
+    for s in (untrusted_settings, settings):
+        formatter = formatters.pick_formatter(repo / "a.rs", s)
+        assert formatter is not None
+        formatter.apply("x", repo / "a.rs", s)
+    assert seen == ["stable", None]
+
+
+def test_a_program_gets_the_extra_environment(tmp_path: Path) -> None:
+    code = "import os; print(os.environ['CQ_X'], 'PATH' in os.environ)"
+    result = run([sys.executable, "-c", code], cwd=tmp_path, timeout=20, env={"CQ_X": "1"})
+    assert result.out.split() == ["1", "True"]

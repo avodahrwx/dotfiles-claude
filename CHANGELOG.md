@@ -10,3 +10,11 @@ First release.
 - everything 1.0.0
 - notify 1.0.0
 - window-guard 1.0.0
+
+Later that day, after a security review:
+
+- code-quality 1.0.1: `tsc` only checks projects in `trusted_folders`. A project you don't trust can't choose the Rust
+  toolchain any more.
+- command-guard 1.0.1: a quoted `>` no longer hides the words after it. A push counts as a push to `main` if an earlier
+  branch switch may have failed. Folders on the network are never opened.
+- window-guard 1.0.1: reads redirects the same way.

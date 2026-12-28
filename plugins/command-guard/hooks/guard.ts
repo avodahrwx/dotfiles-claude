@@ -33,8 +33,10 @@ export function check(command: string, shell: Shell, options: Options): Finding 
       reason: "This matches the user's own pattern for commands to stop. Ask the user before trying another way.",
     };
   }
-  for (const { parts, shell: inner, folder, branch } of trace(command, shell)) {
-    const found = findRule(parts, inner, options.off, branch ?? options.branches.get(folder));
+  for (const { parts, shell: inner, folder, chosen } of trace(command, shell)) {
+    const actual = isNetwork(folder) ? "main" : options.branches.get(folder);
+    const branches = [chosen?.name, chosen?.isCertain ? undefined : actual].filter((b) => b !== undefined);
+    const found = findRule(parts, inner, options.off, branches);
     if (found) return { rule: found, reason: REASONS[found] };
   }
   return undefined;
@@ -43,29 +45,43 @@ export function check(command: string, shell: Shell, options: Options): Finding 
 /** Returns the folders whose branch matters. An empty one is the folder the command starts in. */
 export function pushFolders(command: string, shell: Shell): string[] {
   const pushes = trace(command, shell).filter(({ parts }) => parts.some((w) => readGit(w)?.command === "push"));
-  return [...new Set(pushes.map(({ folder }) => folder))];
+  return [...new Set(pushes.map(({ folder }) => folder))].filter((folder) => !isNetwork(folder));
 }
 
+/** Windows sends the user's sign-in to the server when anything opens such a folder. */
+function isNetwork(folder: string): boolean {
+  return /^[\\/]{2}/.test(folder);
+}
+
+/** A branch that an earlier command switches to. If that may not work, the branch from before counts too. */
+type Chosen = { name: string; isCertain: boolean };
+
 /** Adds the folder each command runs in, and the branch if an earlier command chose it. */
-function trace(command: string, shell: Shell): (Command & { folder: string; branch: string | undefined })[] {
+function trace(command: string, shell: Shell): (Command & { folder: string; chosen: Chosen | undefined })[] {
   let current = "";
-  let branch: string | undefined;
+  let chosen: Chosen | undefined;
+  // After `&&`, the push only runs if the switch worked.
+  const stops = !/[;\n]|\|\|/.test(command);
   return commands(command, shell).map((c) => {
     const words = c.parts[0] ?? [];
     if (/^(cd|chdir|pushd|sl|set-location|push-location)$/.test(program(words))) {
       current = join(current, words.slice(1).find((w) => !w.startsWith("-")) ?? "~");
-      branch = undefined;
+      chosen = undefined;
     }
     const git = readGit(words);
-    if (git?.command === "switch" || git?.command === "checkout") branch = chosenBranch(git.args) ?? branch;
-    return git?.folder
-      ? { ...c, folder: join(current, git.folder), branch: undefined }
-      : { ...c, folder: current, branch };
+    if (git?.folder) return { ...c, folder: join(current, git.folder), chosen: undefined };
+    if (git?.command === "switch" || git?.command === "checkout") {
+      const name = chosenBranch(git.args);
+      // `git checkout x` may also restore a file, and `-` is whatever branch came before.
+      const isBranch = git.command === "switch" || git.args.length > 1;
+      if (name !== undefined) chosen = { name, isCertain: stops && isBranch && /^[^-@]/.test(name) };
+    }
+    return { ...c, folder: current, chosen };
   });
 }
 
 function join(folder: string, next: string): string {
-  return folder === "" || /^([\\/~]|[a-z]:)/i.test(next) ? next : `${folder}/${next}`;
+  return folder === "" || /^([\\/~]|[a-z]:)/i.test(next) ? next : `${folder.replace(/[\\/]+$/, "")}/${next}`;
 }
 
 function chosenBranch(args: string[]): string | undefined {
@@ -79,14 +95,14 @@ function findRule(
   parts: string[][],
   shell: Shell,
   off: readonly string[],
-  branch: string | undefined,
+  branches: readonly string[],
 ): Rule | undefined {
   const isOn = (rule: Rule) => !off.includes(rule);
   for (const [i, words] of parts.entries()) {
     const git = readGit(words);
     if (git && isOn("git-bypass") && skipsChecks(git)) return "git-bypass";
     if (git && isOn("git-pipe") && takesLock(git) && parts.slice(i + 1).some(stopsEarly)) return "git-pipe";
-    if (git?.command === "push" && isOn("force-push") && rewritesMain(git.args, branch)) return "force-push";
+    if (git?.command === "push" && isOn("force-push") && rewritesMain(git.args, branches)) return "force-push";
     if (isOn("delete-root") && deletesRoot(words, shell)) return "delete-root";
   }
   return undefined;
@@ -166,18 +182,21 @@ function stopsEarly(words: string[]): boolean {
   return name === "head" || (/^select(-object)?$/.test(name) && words.some((w) => /^-f(i(r(s(t)?)?)?)?$/i.test(w)));
 }
 
-function rewritesMain(args: string[], branch: string | undefined): boolean {
+function rewritesMain(args: string[], branches: readonly string[]): boolean {
   const { flags, rest } = readOptions(args, "o", /^--(push-option|repo|receive-pack|exec)$/);
   const has = (pattern: RegExp) => flags.some((f) => pattern.test(f));
   const forces = has(/^(-f|--force|--force-with-lease(=.*)?)$/);
   const deletes = has(/^(-d|--delete)$/);
   if (flags.includes("--mirror") || (forces && flags.includes("--all"))) return true;
   const refs = rest.slice(1);
-  if (refs.length === 0) return forces && MAIN.has(branch ?? "");
+  if (refs.length === 0) return forces && branches.some((b) => MAIN.has(b));
   return refs.some((ref) => {
     const [source = "", target = source] = ref.replace(/^\+/, "").split(":");
-    const name = target === "HEAD" || target === "@" ? (branch ?? "") : target.replace(/^refs\/heads\//, "");
-    return MAIN.has(name) && (forces || deletes || ref.startsWith("+") || (source === "" && ref.startsWith(":")));
+    const names = target === "HEAD" || target === "@" ? branches : [target.replace(/^refs\/heads\//, "")];
+    return (
+      names.some((n) => MAIN.has(n)) &&
+      (forces || deletes || ref.startsWith("+") || (source === "" && ref.startsWith(":")))
+    );
   });
 }
 

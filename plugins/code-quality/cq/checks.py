@@ -28,8 +28,6 @@ JAVASCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs"})
 C_HEADERS = frozenset({".h", ".hpp"})
 CARGO_FAILED = 101
 MISSING_IMPORT = "import-not-found"
-# A JSON string that starts with two slashes of either kind, however they're escaped.
-NETWORK_PATH = re.compile(r'"(?:\\\\|\\/|/|\\u00(?:5c|2f)){2}', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -128,13 +126,9 @@ def _tsconfig_root(path: Path, s: Settings) -> Path | None:
 
 def _tsc(root: Path, files: Sequence[Path], s: Settings) -> list[Problem]:
     repo = repo_root(files[0], s)
-    if not is_trusted(files[0], s) and _names_network(root / "tsconfig.json", repo or root):
-        # On Windows, only looking at such a path sends the user's sign-in to that server.
-        name = "tsc"
-        raise ToolError(name, "was skipped, because the config of this untrusted project names a network path")
     program = _tsc_program(repo, s)
     problems: set[Problem] = set()
-    for config in _configs(root / "tsconfig.json", repo or root, "references"):
+    for config in _configs(root / "tsconfig.json", repo or root):
         # `composite` projects always write build info, so it goes outside the project.
         info = s.dotnet_dir.parent / "tsc" / f"{sha256(str(config).encode()).hexdigest()[:16]}.tsbuildinfo"
         argv = [*program, "-p", config, "--noEmit", "--pretty", "false", "--incremental", "--tsBuildInfoFile", info]
@@ -162,13 +156,8 @@ def _tsc_program(repo: Path | None, s: Settings) -> list[Path]:
         return [node, script]
 
 
-def _names_network(config: Path, inside: Path) -> bool:
-    texts = (_read(c) for c in _configs(config, inside, "references", "extends"))
-    return any(NETWORK_PATH.search(text) for text in texts)
-
-
-def _configs(config: Path, inside: Path, *keys: str) -> list[Path]:
-    """Return the config and every config in the project that it names. The main one often covers no files itself."""
+def _configs(config: Path, inside: Path) -> list[Path]:
+    """Return the config and every project that it references. The main one often covers no files itself."""
     todo = [config]
     seen: list[Path] = []
     while todo:
@@ -176,24 +165,13 @@ def _configs(config: Path, inside: Path, *keys: str) -> list[Path]:
         if current in seen or not current.is_file():
             continue
         seen.append(current)
-        text = _read(current)
-        names: list[str] = []
-        if "references" in keys:
-            for block in re.findall(r'"references"\s*:\s*\[(.*?)\]', text, re.DOTALL):
-                names += re.findall(r'"path"\s*:\s*"([^"]+)"', block)
-        if "extends" in keys:
-            for value in re.findall(r'"extends"\s*:\s*("[^"]+"|\[.*?\])', text, re.DOTALL):
-                names += re.findall(r'"([^"]+)"', value)
-        for name in names:
-            target = _inside(current.parent, name, inside)
-            if target:
-                with_suffix = target.with_name(f"{target.name}.json")
-                todo += [target / "tsconfig.json"] if target.is_dir() else [target, with_suffix]
+        text = current.read_text(encoding="utf-8", errors="replace")
+        for block in re.findall(r'"references"\s*:\s*\[(.*?)\]', text, re.DOTALL):
+            for name in re.findall(r'"path"\s*:\s*"([^"]+)"', block):
+                target = _inside(current.parent, name, inside)
+                if target:
+                    todo.append(target / "tsconfig.json" if target.is_dir() else target)
     return seen
-
-
-def _read(path: Path) -> str:
-    return path.read_text(encoding="utf-8", errors="replace")
 
 
 def _inside(folder: Path, name: str, inside: Path) -> Path | None:
@@ -276,7 +254,8 @@ def _dotnet(root: Path, files: Sequence[Path], s: Settings) -> list[Problem]:
 CHECKS = (
     Check("ty", frozenset({".py", ".pyi"}), _python_root, _ty),
     Check("clippy", frozenset({".rs"}), _cargo_root, _clippy, trusted_only=True),
-    Check("tsc", TYPESCRIPT | JAVASCRIPT, _tsconfig_root, _tsc),
+    # Configs and imports can name network paths, and on Windows opening one sends the user's sign-in there.
+    Check("tsc", TYPESCRIPT | JAVASCRIPT, _tsconfig_root, _tsc, trusted_only=True),
     Check("clang-tidy", frozenset({".c", ".cc", ".cpp", ".cxx"}) | C_HEADERS, _clang_root, _clang_tidy),
     Check("dotnet", frozenset({".cs"}), _csproj_root, _dotnet, trusted_only=True),
 )

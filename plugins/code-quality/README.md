@@ -44,8 +44,9 @@ Roslynator's rules are a separate download. Run `install_roslynator_rules.py` fr
 
 - `python`: the name or path of Python.
 - `trusted_folders`: checking some projects means running their code, such as Rust build scripts, C# builds and Prettier
-  plugins. That happens only for projects in these folders. Empty by default, so Clippy, .NET, Prettier and YAML files are
-  skipped until you name a folder. Separate several as in `PATH`, with `;` on Windows and `:` elsewhere.
+  plugins. TypeScript may also open network paths that a project names. That happens only for projects in these folders.
+  Empty by default, so Clippy, .NET, `tsc`, Prettier and YAML files are skipped until you name a folder. Separate several
+  as in `PATH`, with `;` on Windows and `:` elsewhere.
 - `qml_import_paths`: extra folders with QML types for qmllint, separated the same way.
 
 Change them in a session with `/plugin configure code-quality@avodahrwx`.
@@ -53,5 +54,6 @@ Change them in a session with `/plugin configure code-quality@avodahrwx`.
 ## Limits
 
 - Only edits made with Claude's own edit tools are seen, not files changed by a shell command.
-- In a project you don't trust, no code runs, but tools still read the files that its code and configs name.
+- In a project you don't trust, no code runs, but tools still read the files that its code and configs name, which can be
+  on another computer. If you don't want even that, turn the plugin off there.
 - Files in Claude's own folder and in the system's temporary folder are skipped.
