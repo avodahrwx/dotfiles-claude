@@ -1,0 +1,13 @@
+{
+  "name": "avodahrwx",
+  "description": "A Claude Code configuration in pieces. Take the ones you like.",
+  "owner": { "name": "avodahrwx" },
+  "plugins": [
+    { "name": "code-quality", "source": "./plugins/code-quality" },
+    { "name": "command-guard", "source": "./plugins/command-guard" },
+    { "name": "doc-preview", "source": "./plugins/doc-preview" },
+    { "name": "notify", "source": "./plugins/notify" },
+    { "name": "window-guard", "source": "./plugins/window-guard" },
+    { "name": "everything", "source": "./plugins/everything" }
+  ]
+}

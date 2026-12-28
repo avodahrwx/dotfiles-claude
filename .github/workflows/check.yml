@@ -1,0 +1,81 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.12", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+      # Tests for other programs are skipped if a program is missing. These have to be there.
+      REQUIRED_TOOLS: ruff ty biome rumdl shellcheck shfmt pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install the tools
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Windows-X64) file=biome-win32-x64.exe name=biome.exe ;;
+            macOS-ARM64) file=biome-darwin-arm64 name=biome ;;
+            *) file=biome-linux-x64 name=biome ;;
+          esac
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/$name" \
+            "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.6.12/$file"
+          chmod +x "$HOME/.local/bin/$name"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          uv sync --locked
+          uv pip install rumdl shellcheck-py shfmt-py
+          npm install --global @anthropic-ai/claude-code
+      - name: Lint and check types
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
+          uv run --no-sync ty check --error all .
+          biome ci .
+          uv run --no-sync shellcheck plugins/notify/notify.sh
+      - name: Run the Python tests
+        run: uv run --no-sync pytest -rs
+      - name: Test and validate the plugins
+        run: |
+          claude plugin validate .
+          for plugin in plugins/*/; do claude plugin validate "$plugin"; done
+          for plugin in command-guard doc-preview window-guard; do claude plugin test "plugins/$plugin"; done
+      - name: Install and remove everything
+        run: uv run --no-sync python -m tools.try_install
+
+  repository:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Look for personal paths, unlisted pieces and forgotten version numbers
+        run: |
+          # The first push has no earlier commit to compare with.
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=
+          uv run --no-dev python -m tools.check_repo ${BASE:+"$BASE"}
+      - name: Look for secrets
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact

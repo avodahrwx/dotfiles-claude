@@ -1,0 +1,8 @@
+{
+  "name": "everything",
+  "version": "1.0.0",
+  "description": "Installs code-quality, command-guard, doc-preview, notify and window-guard together.",
+  "author": { "name": "avodahrwx" },
+  "license": "MIT",
+  "dependencies": ["code-quality", "command-guard", "doc-preview", "notify", "window-guard"]
+}

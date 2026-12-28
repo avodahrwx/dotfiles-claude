@@ -1,0 +1,15 @@
+{
+  "name": "window-guard",
+  "version": "1.0.0",
+  "description": "Asks before Claude runs a command that opens a window, so it can't take the keyboard while you type.",
+  "author": { "name": "avodahrwx" },
+  "license": "MIT",
+  "userConfig": {
+    "skip": {
+      "type": "string",
+      "title": "Commands to leave alone",
+      "description": "A regular expression. Commands that match it run without a question",
+      "default": ""
+    }
+  }
+}

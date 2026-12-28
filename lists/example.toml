@@ -1,0 +1,20 @@
+# What a computer should have. Copy this file, keep what you like, and pass it to setup-claude.py.
+
+# Plugins, as name@marketplace. "everything@avodahrwx" installs all five of this repository's.
+plugins = [
+  "code-quality@avodahrwx",
+  "command-guard@avodahrwx",
+  "superpowers@claude-plugins-official",
+]
+
+# Rules and settings from the pieces folder.
+pieces = ["project-checks", "protect-keys", "display"]
+
+# Where the plugins come from.
+[marketplaces]
+avodahrwx = "avodahrwx/dotfiles-claude"
+claude-plugins-official = "anthropics/claude-plugins-official"
+
+# Options for a plugin. Python is found for you, so it isn't needed here.
+[options."code-quality@avodahrwx"]
+trusted_folders = "~/projects"

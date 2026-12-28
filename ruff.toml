@@ -1,0 +1,4 @@
+# The rules that the code-quality plugin uses.
+extend = "plugins/code-quality/config/ruff.toml"
+target-version = "py312"
+src = [".", "plugins/code-quality", "tests/code_quality"]

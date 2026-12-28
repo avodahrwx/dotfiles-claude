@@ -1,0 +1,7 @@
+{
+  "name": "notify",
+  "version": "1.0.0",
+  "description": "Shows a desktop notification when Claude needs you or has finished.",
+  "author": { "name": "avodahrwx" },
+  "license": "MIT"
+}

@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.superpowers/
+.claude-plugin/types/
+plugins/*/.claude-plugin/types/
+graphify-out/
+.venv/
+.types/
+.cache/

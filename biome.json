@@ -1,0 +1,14 @@
+{
+  "root": true,
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["**", "!docs", "!**/*.md", "!plugins/code-quality/config"] },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
+  "linter": {
+    "rules": {
+      "recommended": true,
+      "correctness": { "noUnusedVariables": "error", "noUnusedImports": "error" },
+      "style": { "noNonNullAssertion": "error" },
+      "suspicious": { "noExplicitAny": "error", "noTemplateCurlyInString": "off" }
+    }
+  }
+}

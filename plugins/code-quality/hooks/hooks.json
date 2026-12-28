@@ -1,0 +1,43 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${user_config.python}",
+            "args": [
+              "-I",
+              "-X",
+              "pycache_prefix=${CLAUDE_PLUGIN_DATA}/pycache",
+              "${CLAUDE_PLUGIN_ROOT}/hook.py",
+              "edit"
+            ],
+            "timeout": 30,
+            "statusMessage": "Formatting and linting..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${user_config.python}",
+            "args": [
+              "-I",
+              "-X",
+              "pycache_prefix=${CLAUDE_PLUGIN_DATA}/pycache",
+              "${CLAUDE_PLUGIN_ROOT}/hook.py",
+              "stop"
+            ],
+            "timeout": 130,
+            "statusMessage": "Checking types..."
+          }
+        ]
+      }
+    ]
+  }
+}

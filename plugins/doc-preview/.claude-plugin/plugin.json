@@ -1,0 +1,15 @@
+{
+  "name": "doc-preview",
+  "version": "1.0.0",
+  "description": "Opens new and changed specs and plans in your Markdown app, so you can read them while Claude works.",
+  "author": { "name": "avodahrwx" },
+  "license": "MIT",
+  "userConfig": {
+    "program": {
+      "type": "string",
+      "title": "Markdown app",
+      "description": "The app's name or path. Left empty, Typora is used if it's installed, and otherwise the app your system opens .md files with",
+      "default": ""
+    }
+  }
+}

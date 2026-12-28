@@ -1,0 +1,27 @@
+{
+  "name": "code-quality",
+  "version": "1.0.0",
+  "description": "Formats and lints every file Claude edits, and type-checks at the end of a turn. Claude fixes what it broke.",
+  "author": { "name": "avodahrwx" },
+  "license": "MIT",
+  "userConfig": {
+    "python": {
+      "type": "string",
+      "title": "Python",
+      "description": "The name or path of Python 3.12 or later. On Windows it's often python or py",
+      "default": "python3"
+    },
+    "trusted_folders": {
+      "type": "string",
+      "title": "Trusted folders",
+      "description": "Projects in these folders may run their own code while they're checked, such as Cargo build scripts. Separate folders as in PATH: with ; on Windows and : elsewhere",
+      "default": ""
+    },
+    "qml_import_paths": {
+      "type": "string",
+      "title": "QML import folders",
+      "description": "Extra folders with QML types for qmllint, separated the same way",
+      "default": ""
+    }
+  }
+}
