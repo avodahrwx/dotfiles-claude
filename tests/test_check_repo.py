@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tools.check_repo import missing_bumps, personal_paths, unlisted
+from tools.check_repo import differing_copies, missing_bumps, personal_paths, unlisted
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -103,3 +103,11 @@ def test_unlisted_plugins_and_pieces_are_reported(tmp_path: Path) -> None:
     put(tmp_path / "README.md", "| `one` | x |\n| `two` | x |\n| `wsl` | x |\n")
     problems = unlisted(tmp_path)
     assert [p.split(":")[0] for p in problems] == ["plugins/two", "pieces/display"]
+
+
+def test_shared_files_must_be_the_same(tmp_path: Path) -> None:
+    for name in ("command-guard", "window-guard"):
+        put(tmp_path / "plugins" / name / "hooks/shell.ts", "a\n")
+    assert differing_copies(tmp_path) == []
+    put(tmp_path / "plugins/window-guard/hooks/shell.ts", "b\n")
+    assert "shell.ts" in differing_copies(tmp_path)[0]

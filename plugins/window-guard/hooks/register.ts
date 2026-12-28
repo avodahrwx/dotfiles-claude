@@ -20,7 +20,7 @@ export const register: Register = (on, options) => {
     if (problem !== "") $.ui.toast(problem);
     problem = "";
     const command = e.command ?? "";
-    if (!opensWindow(command) || skip?.test(command)) return next(e);
+    if (!opensWindow(command, e.tool === "PowerShell" ? "powershell" : "bash") || skip?.test(command)) return next(e);
     const shown = command.length > 400 ? `${command.slice(0, 400)} …` : command;
     let answer = "";
     try {

@@ -317,7 +317,7 @@ avodahrwx = "avodahrwx/dotfiles-claude"
 | -------------------------------- | ------------------------------------------------------------------------- |
 | `setup-claude.py plan <list>`    | Shows what would change, and changes nothing                              |
 | `setup-claude.py apply <list>`   | Makes the computer match the list                                         |
-| `setup-claude.py status`         | Shows what's installed, what you edited, and what programs are missing    |
+| `setup-claude.py status`         | Shows what's installed, what you edited, and whether Python works         |
 | `setup-claude.py remove <piece>` | Removes one piece                                                         |
 
 - It finds Claude's folder through `CLAUDE_CONFIG_DIR`, or uses `~/.claude`.
@@ -380,7 +380,7 @@ Tested on 2026-12-28 with Claude Code 2.1.358, in a temporary Claude folder.
 | Can an option name the program a hook starts?       | Yes, `${user_config.python}` works as `command`                                         |
 | How do list options arrive?                         | Joined with commas, and `claude plugin configure` can't set them. So every option is plain text |
 | Do plugin commands work without signing in?         | Yes, all of them                                                                        |
-| Does removing a bundle remove its plugins?          | With `--prune`, yes, unless `install --config` was used on them. So options are set with `configure` |
+| Does removing a bundle remove its plugins?          | With `--prune`, yes, unless `install --config` was used on them. So the setup script writes options into `settings.json` itself |
 | Does `npx skills add` follow `CLAUDE_CONFIG_DIR`?   | Yes                                                                                     |
 
 ## Testing

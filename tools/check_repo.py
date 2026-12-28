@@ -69,6 +69,14 @@ def unlisted(root: Path) -> list[str]:
     return problems
 
 
+def differing_copies(root: Path) -> list[str]:
+    """Return files that plugins share by having a copy each, if the copies differ. Plugins can't import each other."""
+    copies = sorted((root / "plugins").glob("*/hooks/shell.ts"))
+    if len({p.read_text(encoding="utf-8") for p in copies}) > 1:
+        return [f"{' and '.join(p.relative_to(root).as_posix() for p in copies)}: must be the same"]
+    return []
+
+
 def _version(manifest: str) -> str:
     return cast("str", json.loads(manifest)["version"])
 
@@ -83,7 +91,7 @@ def main() -> int:
     root = Path(__file__).resolve().parent.parent
     names = _git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
     problems = personal_paths(root / n for n in names if n and (root / n).is_file())
-    problems += unlisted(root)
+    problems += unlisted(root) + differing_copies(root)
     if len(sys.argv) > 1:
         problems += missing_bumps(root, sys.argv[1])
     print("\n".join(problems) or "Repository checks passed.")  # noqa: T201 - this is a command

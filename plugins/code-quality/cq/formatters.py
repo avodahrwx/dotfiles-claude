@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import tempfile
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 
     type Arguments = Callable[[Path, Path | None, Settings], list[str]]
 
+PRETTIER_SCRIPT = "prettier/bin/prettier.cjs"
 # Text each formatter must accept. If it doesn't, its setup is broken, not the file.
 PROBES = {".json": "{}\n", ".jsonc": "{}\n", ".qml": "import QtQuick\n\nItem {}\n"}
 SHELL_SECTION = re.compile(r"^\[.*\b(sh|bash)\b.*\]", re.MULTILINE)
@@ -132,17 +134,18 @@ def _rumdl(path: Path, config: Path | None, s: Settings) -> list[str]:
     return ["fmt", "--no-cache", "--silent", *extra, "--stdin-filename", str(path), "-"]
 
 
-def find_prettier(node: Path) -> Path | None:
-    """Return the script of the globally installed Prettier."""
+def find_script(node: Path, name: str) -> Path | None:
+    """Return a script of a globally installed npm package, such as `prettier/bin/prettier.cjs`."""
     here = node.resolve().parent
     # Global packages are beside node on Windows, and in `lib` next to its `bin` elsewhere.
-    folders = (here / "node_modules", here.parent / "lib" / "node_modules", Path("/usr/local/lib/node_modules"))
-    scripts = (folder / "prettier" / "bin" / "prettier.cjs" for folder in folders)
-    return next((x for x in scripts if x.is_file()), None)
+    folders = [here, here.parent / "lib", Path("/usr/local/lib")]
+    if "APPDATA" in os.environ:
+        folders.append(Path(os.environ["APPDATA"]) / "npm")
+    return next((x for f in folders if (x := f / "node_modules" / name).is_file()), None)
 
 
 def _prettier(path: Path, _config: Path | None, s: Settings) -> list[str]:
-    script = find_prettier(find_tool("node", s, repo=repo_root(path, s)))
+    script = find_script(find_tool("node", s, repo=repo_root(path, s)), PRETTIER_SCRIPT)
     if script is None:
         name = "prettier"
         raise ToolError(name, "isn't installed")
@@ -157,8 +160,10 @@ def _rustfmt(path: Path, _config: Path | None, s: Settings) -> list[str]:
         if isinstance(found, str):
             edition = as_str(found)
             break
-    # A repo's rust-toolchain file can name a folder with its own programs.
-    toolchain = [] if is_trusted(path, s) else ["+stable"]
+    # A repo's rust-toolchain file can name a folder with its own programs. Only rustup reads it.
+    program = find_tool("rustfmt", s, repo=repo_root(path, s))
+    uses_rustup = any(program.with_name(x).exists() for x in ("rustup", "rustup.exe"))
+    toolchain = ["+stable"] if uses_rustup and not is_trusted(path, s) else []
     return [*toolchain, "--edition", edition]
 
 

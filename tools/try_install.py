@@ -44,6 +44,7 @@ def main() -> None:
         settings.write_text(json.dumps(MINE), encoding="utf-8")
         wanted = Path(temp) / "list.toml"
         market = f"[marketplaces]\navodahrwx = {json.dumps(ROOT.as_posix())}\n"
+        # From the bundle straight to single plugins: removing the bundle must not take them along.
         for names in (["everything"], [p for p in plugins if p != "everything"]):
             ids = json.dumps([f"{n}@avodahrwx" for n in names])
             wanted.write_text(f"pieces = {json.dumps(pieces)}\nplugins = {ids}\n{market}", encoding="utf-8")
@@ -51,13 +52,16 @@ def main() -> None:
             now = json.loads(settings.read_text(encoding="utf-8"))
             expected = set(plugins if names == ["everything"] else names)
             expect(f"{', '.join(names)}: every plugin is on", ok=_on(now) >= expected)
-            expect("Python was found", ok="can't start Python" not in said)
+            expect(
+                f"Python was found\n{said}" if "can't start Python" in said else "Python was found",
+                ok="can't start Python" not in said,
+            )
             expect("a second run changes nothing", ok="Nothing to change" in setup(claude, wanted))
-            wanted.write_text("", encoding="utf-8")
-            setup(claude, wanted)
-            left = {k: v for k, v in json.loads(settings.read_text(encoding="utf-8")).items() if v != {}}
-            expect("the settings are as before", ok=left == MINE)
-            expect("no rules are left", ok=not list(claude.glob("rules/*")))
+        wanted.write_text("", encoding="utf-8")
+        setup(claude, wanted)
+        left = {k: v for k, v in json.loads(settings.read_text(encoding="utf-8")).items() if v != {}}
+        expect("without a list, the settings are as before", ok=left == MINE)
+        expect("no rules are left", ok=not list(claude.glob("rules/*")))
 
 
 def _on(settings: dict[str, dict[str, bool]]) -> set[str]:

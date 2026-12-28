@@ -190,7 +190,7 @@ def test_edited_value_is_left_alone():
 
 **Interfaces:**
 
-- Options: `python`, `trusted_folders` (multiple), `qml_import_paths` (multiple)
+- Options: `python`, `trusted_folders`, `qml_import_paths` (both separated as in `PATH`)
 - Produces: `Settings.from_environment()`, replacing `Settings.default()`
 - [ ] **Step 1:** Move the files and make the existing 115 tests pass unchanged on Windows.
 - [ ] **Step 2: Write failing tests:** trusted folders come from the option and are empty by default; state goes to
@@ -212,7 +212,7 @@ def test_edited_value_is_left_alone():
 
 - Produces: `split(command: string, shell: 'bash' | 'powershell'): string[][][]` (commands, each a pipeline of word lists),
   `check(command, shell, options: { branch?: string; extra: string[]; off: string[] }): string | undefined` (the reason)
-- Options: `off` (rule names, multiple), `extra_patterns` (regular expressions, multiple)
+- Options: `off` (rule names, separated by commas), `extra_pattern` (one regular expression)
 
 `split` drops heredoc bodies and here-strings, then cuts at `;`, `&&`, `||`, `&` and new lines outside quotes, then at `|`. Rules
 look only at words, so text inside a quoted argument never triggers one.

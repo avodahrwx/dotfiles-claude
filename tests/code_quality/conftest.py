@@ -35,7 +35,7 @@ def _skip_without_tool(monkeypatch: pytest.MonkeyPatch) -> None:
             found = find_tool(name, s, repo=repo)
         except ToolError:
             missing(name)
-        if name == "node" and formatters.find_prettier(found) is None:
+        if name == "node" and formatters.find_script(found, formatters.PRETTIER_SCRIPT) is None:
             missing("prettier")
         return found
 

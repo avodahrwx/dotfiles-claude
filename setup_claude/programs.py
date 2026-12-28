@@ -30,7 +30,9 @@ class RealPrograms:
         """Remember which Claude folder to use."""
         self.env = dict(os.environ)
         # Naming the usual folder would move files that Claude Code keeps next to it.
-        if claude_dir != Path.home() / ".claude":
+        if claude_dir == Path.home() / ".claude":
+            self.env.pop("CLAUDE_CONFIG_DIR", None)
+        else:
             self.env["CLAUDE_CONFIG_DIR"] = str(claude_dir)
 
     def find(self, name: str) -> str:

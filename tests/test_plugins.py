@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from functools import partial
 from typing import TYPE_CHECKING
@@ -133,7 +134,8 @@ def test_status_names_a_python_that_does_not_work(programs: FakePrograms) -> Non
     programs.manifests["one@av"] = {"userConfig": {"python": {"type": "string"}}}
     apply(programs, LIST + '[options."one@av"]\npython = "no-such-python"\n')
     lines = Setup(programs.claude_dir, programs.claude_dir.parent / "pieces", programs).status()
-    assert any("no-such-python" in line for line in lines)
+    (problem,) = [line for line in lines if "no-such-python" in line]
+    assert "(" in problem, "the reason is missing"
 
 
 def test_auto_update_is_turned_on_for_known_marketplaces(programs: FakePrograms) -> None:
@@ -181,3 +183,26 @@ def test_apply_names_a_python_from_another_computer(
     where = ["--claude-dir", str(programs.claude_dir), "--pieces", str(programs.claude_dir.parent / "pieces")]
     assert cli.main(["apply", str(wanted), *where]) == 0
     assert "can't start Python as /other/python" in capsys.readouterr().out
+
+
+def test_a_wanted_plugin_survives_the_bundle_it_came_with(programs: FakePrograms) -> None:
+    programs.dependencies["all@av"] = "one@av"
+    apply(programs, LIST.replace('"one@av", "two@av"', '"all@av"'))
+    notes = apply(programs, LIST.replace(', "two@av"', ""))
+    assert programs.plugins == {"one@av"}
+    assert any("one@av" in n for n in notes)
+    apply(programs, "")
+    assert programs.plugins == set()
+
+
+def test_a_slow_python_is_not_called_broken(programs: FakePrograms, monkeypatch: pytest.MonkeyPatch) -> None:
+    programs.manifests["one@av"] = {"userConfig": {"python": {"type": "string"}}}
+    apply(programs, LIST)
+
+    def slow(argv: list[str], **_kw: object) -> None:
+        raise subprocess.TimeoutExpired(argv, 20)
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    (problem,) = Setup(programs.claude_dir, programs.claude_dir.parent / "pieces", programs).python_problems()
+    assert "can't start" not in problem
+    assert "20 seconds" in problem

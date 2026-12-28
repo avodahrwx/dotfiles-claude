@@ -1,4 +1,5 @@
 import { describe, expect, test } from "claude-code/testing";
+import type { Shell } from "../hooks/shell.ts";
 import { opensWindow } from "../hooks/windows.ts";
 
 const opens = [
@@ -35,9 +36,41 @@ const quiet = [
   'pwsh -NoProfile -c "Get-Process"',
 ];
 
+const opensInPowerShell = [
+  "$p = Start-Process notepad -PassThru",
+  "$null = Start-Process x",
+  "[void](Start-Process x)",
+  "if (1) { ii . }",
+];
+const more = [
+  "sudo -E open x",
+  "timeout 5 xdg-open x",
+  "nohup xdg-open x &",
+  "gio open x",
+  'cmd.exe /c "start x"',
+  "cmd /s /c start x",
+  "powershell -Command Start-Process notepad",
+  "pwsh -NoProfile -Command Invoke-Item x",
+  "wsl notepad.exe",
+];
+const quietText = [
+  "python3 - <<'EOF'\nprint(json.load(open('a.json')))\nEOF",
+  "cat > n.md <<'EOF'\nStart the server first.\nOpen the page.\nEOF",
+  "git commit -F - <<'EOF'\nfix\n\nstart later\nEOF",
+  'git commit -m "$(cat <<\'EOF\'\nUse "x" mode\n\nOpen files lazily; start fast\nEOF\n)"',
+  "python -c \"print(open('x').read())\"",
+  "echo a\n# open b",
+];
+
 describe("opensWindow", () => {
-  for (const command of opens) test(`yes: ${command}`, () => expect(opensWindow(command)).toBe(true));
-  for (const command of quiet) test(`no: ${command}`, () => expect(opensWindow(command)).toBe(false));
+  const yes = (command: string, shell: Shell) =>
+    test(`yes: ${command}`, () => expect(opensWindow(command, shell)).toBe(true));
+  const no = (command: string, shell: Shell) =>
+    test(`no: ${command}`, () => expect(opensWindow(command, shell)).toBe(false));
+  for (const command of [...opens, ...more]) yes(command, "bash");
+  for (const command of opensInPowerShell) yes(command, "powershell");
+  for (const command of [...quiet, ...quietText]) no(command, "bash");
+  no("Set-Content a.py @'\nd = json.load(open('x'))\n'@", "powershell");
 });
 
 const run = { tool: "Bash", command: "xdg-open x.html" } as const;

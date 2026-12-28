@@ -5,14 +5,16 @@ session. Problems go back to Claude, which fixes them before you see the result.
 
 ```shell
 claude plugin marketplace add avodahrwx/dotfiles-claude
-claude plugin install code-quality@avodahrwx --config python=python3
+claude plugin install code-quality@avodahrwx
 ```
 
-It needs Python 3.12 or later. On Windows the name is usually `python` or `py`.
+It needs Python 3.12 or later. If yours isn't called `python3`, which is usual on Windows, set its name with
+`/plugin configure code-quality@avodahrwx`.
 
 ## Tools
 
-Install the ones for the languages you use. A missing tool gives one message per session, and its checks are skipped.
+Install the ones for the languages you use. A missing tool gives one message per session, and its checks are skipped. On
+Windows, a tool has to be an `.exe`, so install Biome with winget or its own installer. TypeScript and Prettier may come from npm.
 
 | Files | Formatter | After an edit | When Claude finishes |
 | --- | --- | --- | --- |
@@ -51,4 +53,5 @@ Change them in a session with `/plugin configure code-quality@avodahrwx`.
 ## Limits
 
 - Only edits made with Claude's own edit tools are seen, not files changed by a shell command.
+- In a project you don't trust, no code runs, but tools still read the files that its code and configs name.
 - Files in Claude's own folder and in the system's temporary folder are skipped.

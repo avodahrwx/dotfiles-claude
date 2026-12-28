@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             _say(*setup.status())
             return 0
-        plan = setup.remove(args.piece) if args.command == "remove" else setup.plan(args.list)
+        plan = setup.remove(args.piece) if args.command == "remove" else setup.plan(args.list.expanduser())
         _show(plan, doing=args.command != "plan")
         if args.command == "apply":
             _say(*(f"Note: {n}" for n in setup.python_problems()))

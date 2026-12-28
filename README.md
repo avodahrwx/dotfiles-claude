@@ -43,6 +43,10 @@ They need Claude Code 2.1.287 or later.
 You can copy any of these by hand from [`pieces`](pieces): a `rule.md` goes in the `rules` folder of Claude's folder, under
 a name of your choice, and the contents of a `settings.json` go in yours.
 
+`shared-memory` doesn't move notes you already have, and it doesn't sync them. They can hold private things, so if you want
+them on another computer, use a private repository or encrypt them, for example with
+[git-crypt](https://github.com/AGWA/git-crypt). [Closeout](https://github.com/avodahrwx/closeout) can check the index.
+
 To keep several computers the same, or to be able to undo it, use the script.
 
 ## The setup script
@@ -58,7 +62,7 @@ python3 setup-claude.py apply ~/my-list.toml
 
 `plan` only shows what would change. `apply` makes the changes, and running it again after you edit the list adds what's new
 and removes what's gone. `status` shows what's installed and what you changed since, and `remove <piece>` takes one piece
-out. The script needs Python 3.12 or later and nothing else.
+out. The script needs Python 3.12 or later, `claude` for plugins and `npx` for skills.
 
 What it does with things that were already there:
 
@@ -86,7 +90,8 @@ claude plugin test plugins/command-guard
 
 The last one also works for `doc-preview` and `window-guard`. To try an edit, start one session with
 `claude --plugin-dir plugins/<name>`; your other sessions keep the installed version. A changed plugin needs a new version
-number and a line in the [changelog](CHANGELOG.md), or nobody gets the change.
+number and a line in the [changelog](CHANGELOG.md), or nobody gets the change. `command-guard`
+and `window-guard` each have a copy of `shell.ts`, because plugins can't share files; change both.
 
 Tests for a program you don't have are skipped by name.
 

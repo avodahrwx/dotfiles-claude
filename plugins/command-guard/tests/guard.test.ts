@@ -1,9 +1,12 @@
 import { describe, expect, test } from "claude-code/testing";
-import { check, type Options, type Shell, split } from "../hooks/guard.ts";
+import { check, type Options, pushFolders } from "../hooks/guard.ts";
+import { commands, type Shell, split } from "../hooks/shell.ts";
 
-const none: Options = { branch: undefined, extra: undefined, off: [] };
+const none: Options = { branches: new Map(), extra: undefined, off: [] };
 const blocked = (command: string, shell: Shell = "bash", options: Partial<Options> = {}) =>
   check(command, shell, { ...none, ...options })?.rule;
+/** The way Claude writes a commit message. */
+const commit = (message: string, options = "") => `git commit ${options}-m "$(cat <<'EOF'\n${message}\nEOF\n)"`;
 
 describe("split", () => {
   test("cuts at separators outside quotes", () => {
@@ -33,9 +36,52 @@ describe("split", () => {
     expect(split("(cd x && ls) ; y=$(pwd)", "bash").map((p) => p.map((w) => w[0]))).toEqual([
       ["cd"],
       ["ls"],
-      ["y="],
       ["pwd"],
+      ["y=$()"],
     ]);
+  });
+  test("reads a substitution inside double quotes as commands", () => {
+    expect(split('a "b $(c "d e" | f) g" h', "bash")).toEqual([[["c", "d e"], ["f"]], [["a", "b $() g", "h"]]]);
+    expect(split('a "$(b "c")" d', "powershell")).toEqual([[["b", "c"]], [["a", "$()", "d"]]]);
+  });
+  test("quotes in a commit message don't end it", () => {
+    expect(split(`${commit('Say "don\'t" (or `x`)')} && ls`, "bash")).toEqual([
+      [["cat"]],
+      [["git", "commit", "-m", "$()"]],
+      [["ls"]],
+    ]);
+  });
+  test("a shift isn't a heredoc", () => {
+    expect(split("echo $((1<<3))\nls", "bash").at(-1)).toEqual([["ls"]]);
+  });
+  test("reads quotes with escapes", () => {
+    expect(split("a $'it\\'s; b' && c", "bash")).toEqual([[["a", "it's; b"]], [["c"]]]);
+  });
+  test("keeps what came before a quote that never closes", () => {
+    expect(split("a && b 'c", "bash")).toEqual([[["a"]], [["b"]]]);
+  });
+});
+
+describe("commands", () => {
+  const programs = (command: string, shell: Shell = "bash") => commands(command, shell).map((c) => c.parts[0]?.[0]);
+  for (const command of [
+    "FOO=1 a x",
+    "sudo -E -u someone a x",
+    "env -u X Y=1 a x",
+    "timeout -k 5 60 a x",
+    "time nohup a x",
+    "wsl -d U -- a x",
+  ])
+    test(command, () => expect(programs(command)).toEqual(["a"]));
+  for (const command of ["$p = a x", "$p=a x", "& a x", "$env:X += a x", "[string]$p = a x", "return a x"])
+    test(command, () => expect(programs(command, "powershell")).toEqual(["a"]));
+  for (const command of ["bash -lc 'a x'", "pwsh -NoProfile -Command a x", "cmd.exe /s /c a x", "wsl -- bash -c 'a x'"])
+    test(command, () => expect(programs(command).at(-1)).toBe("a"));
+  test("a script file isn't read as a command", () => {
+    expect(programs("pwsh -File x.ps1 -c a")).toEqual(["pwsh"]);
+  });
+  test("output sent to a file isn't an argument", () => {
+    expect(commands("a b 2>&1 > c 2>/dev/null &>> d", "bash")[0]?.parts).toEqual([["a", "b"]]);
   });
 });
 
@@ -53,6 +99,20 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["git -c core.hooksPath=/dev/null commit -m x"],
       ["FOO=1 git commit --no-verify"],
       ["& git commit --no-verify", "powershell"],
+      [commit('Say "don\'t" to users', "--no-verify ")],
+      ["git commit -S --no-verify -m x"],
+      ["git commit -u -n -m x"],
+      ["git commit --no-verif -m x"],
+      ["git commit --no-gpg -m x"],
+      ["git config core.hooksPath /dev/null"],
+      ["git config --global core.hooksPath ''"],
+      ["sudo -E git commit --no-verify"],
+      ["timeout 60 git commit --no-verify"],
+      ['x="$(git commit --no-verify -m x)"'],
+      ["echo $((1<<3))\ngit commit --no-verify"],
+      ["bash -c 'git commit --no-verify'"],
+      ["$r = git commit --no-verify -m x", "powershell"],
+      ["[void](git commit --no-verify)", "powershell"],
     ],
     allow: [
       ['git commit -m "explain --no-verify"'],
@@ -67,6 +127,12 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["git -c core.hooksPath=/dev/null log -3"],
       ["git -c core.hooksPath=NUL clone x y", "powershell"],
       ["git -c commit.gpgsign=false status"],
+      [commit('Run "npm test -n 1" first')],
+      [commit('Explain why "we use --no-verify never" here')],
+      ["cat <<\\EOF > a.md\ngit commit --no-verify\nEOF"],
+      ["git config core.hooksPath .githooks"],
+      ["git config --get core.hooksPath"],
+      ["git commit --no-verbose -m x"],
     ],
   },
   "git-pipe": {
@@ -77,6 +143,9 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["git diff | Select-Object -First 5", "powershell"],
       ["git status | select -first 5", "powershell"],
       ["git diff | grep x | head -3"],
+      ['out="$(git status | head -5)"'],
+      ["git diff |\n head"],
+      ["$out = git status | Select-Object -First 5", "powershell"],
     ],
     allow: [
       ["git --no-optional-locks diff | head"],
@@ -98,6 +167,7 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["git push --mirror"],
       ["git push origin --delete main"],
       ["git push origin :main"],
+      [`${commit('Say "don\'t"')} && git push --force origin main`],
     ],
     allow: [
       ["git push --force-with-lease origin topic"],
@@ -122,6 +192,13 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["Remove-Item -Recurse $HOME", "powershell"],
       ["rm -r $env:USERPROFILE\\*", "powershell"],
       ["ri ~ -rec", "powershell"],
+      ["sudo -E rm -rf /"],
+      ["sudo -u someone rm -rf /home/someone"],
+      ["rm -rf /root"],
+      ["rm -rf /mnt/c"],
+      ["rm -rf /mnt/c/Users/me"],
+      ["Remove-Item ~,C:\\x -Recurse", "powershell"],
+      ["Remove-Item -Recurse:$true ~", "powershell"],
       ["rm -rf ~/projects/.."],
     ],
     allow: [
@@ -133,6 +210,9 @@ const cases: Record<string, { block: [string, Shell?][]; allow: [string, Shell?]
       ["Remove-Item C:\\tmp\\x -Recurse", "powershell"],
       ['echo "rm -rf /"'],
       ["rm -rf ./*"],
+      ["rm -rf /home/*/x"],
+      ["rm -rf /mnt/c/tmp"],
+      ["Remove-Item -Recurse:$false ~", "powershell"],
       ["grep -rf ~ x"],
     ],
   },
@@ -147,10 +227,36 @@ for (const [rule, { block, allow }] of Object.entries(cases)) {
 }
 
 describe("options", () => {
+  const onMain = { branches: new Map([["", "main"]]) };
   test("a push without a branch uses the current one", () => {
-    expect(blocked("git push -f", "bash", { branch: "main" })).toBe("force-push");
-    expect(blocked("git push -f origin HEAD", "bash", { branch: "main" })).toBe("force-push");
-    expect(blocked("git push -f", "bash", { branch: "topic" })).toBeUndefined();
+    for (const command of [
+      "git push -f",
+      "git push -f origin HEAD",
+      "git push --force origin 2>&1",
+      "git push -f > log",
+    ])
+      expect(blocked(command, "bash", onMain)).toBe("force-push");
+    expect(blocked("$x = git push --force", "powershell", onMain)).toBe("force-push");
+    expect(blocked("git push -f", "bash", { branches: new Map([["", "topic"]]) })).toBeUndefined();
+  });
+  test("a branch chosen in the same command counts", () => {
+    expect(blocked("git switch -c fix && git push -f", "bash", onMain)).toBeUndefined();
+    expect(blocked("git checkout main && git push -f")).toBe("force-push");
+    expect(blocked("git checkout -- main && git push -f")).toBeUndefined();
+  });
+  test("the branch is the one in the folder of the push", () => {
+    const there = {
+      branches: new Map([
+        ["../b", "main"],
+        ["", "topic"],
+        ["/x/y", "main"],
+      ]),
+    };
+    expect(blocked("git -C ../b push -f", "bash", there)).toBe("force-push");
+    expect(blocked("cd /x && cd y && git push -f", "bash", there)).toBe("force-push");
+    expect(blocked("git -C ../b push -f", "bash", onMain)).toBeUndefined();
+    expect(pushFolders("cd /x && git -C y push -f; git status", "bash")).toEqual(["/x/y"]);
+    expect(pushFolders("git push -f", "bash")).toEqual([""]);
   });
   test("a rule can be turned off", () => {
     expect(blocked("git diff | head", "bash", { off: ["git-pipe"] })).toBeUndefined();
@@ -185,6 +291,21 @@ describe("in Claude Code", () => {
     expect(ran).toBe(0);
     await $.tool.call({ tool: "Bash", command: "git diff | head" });
     expect(ran).toBe(1);
+  });
+  test("asks Git about the folder of the push", async ($, on) => {
+    const asked: string[] = [];
+    on("tool.call", () => ({ result: "ran" }));
+    on("process.run", (_, e) => {
+      asked.push(e.argv.join(" "));
+      return {
+        value: { exitCode: 0, stdout: "main\n", stderr: "", isStdoutTruncated: false, isStderrTruncated: false },
+      };
+    });
+    const refused = await $.tool.call({ tool: "Bash", command: "cd /c/x && git push -f" });
+    expect(refused.deny ?? "").toContain("main");
+    expect(asked).toEqual(["git -C c:/x branch --show-current"]);
+    await $.tool.call({ tool: "Bash", command: "cd ~/x && git push -f" });
+    expect(asked[1] ?? "").toContain("$HOME");
   });
   test(
     "a broken extra pattern is reported once and stops nothing",

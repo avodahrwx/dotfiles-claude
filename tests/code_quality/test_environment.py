@@ -16,7 +16,7 @@ import pytest
 
 import hook
 from conftest import event, write
-from cq import formatters, linters
+from cq import checks, formatters, linters
 from cq.modes import on_edit
 from cq.settings import Settings
 from cq.tools import Result, ToolError, find_tool, run
@@ -149,3 +149,73 @@ def test_a_missing_powershell_module_is_named(repo: Path, settings: Settings) ->
     s = replace(settings, config_dir=script.parent.parent / "config")
     out = on_edit(event(str(write(repo / "a.ps1", "1\n")), type="create", originalFile=None, structuredPatch=[]), s)
     assert "module NoSuchModule isn't installed" in str(out["systemMessage"])
+
+
+def tsc(repo: Path, s: Settings) -> list[Path]:
+    """Run the check on the project's config and return the configs that TypeScript was given."""
+    check = next(c for c in checks.CHECKS if c.name == "tsc")
+    seen: list[Path] = []
+
+    def fake_run(argv: Sequence[str | Path], **_kw: object) -> Result:
+        seen.append(Path(argv[list(argv).index("-p") + 1]))
+        return Result(0, "", "")
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(checks, "run", fake_run)
+        m.setattr(checks, "find_tool", lambda name, *_a, **_k: Path(name))
+        check.run(repo, [repo / "a.ts"], s)
+    return seen
+
+
+@pytest.mark.parametrize("path", ["../other", "/x", "C:/x", "//host/share", r"\\\\host\\share", r"\/\/host/share"])
+def test_a_reference_outside_the_project_is_never_opened(repo: Path, settings: Settings, path: str) -> None:
+    write(repo.parent / "other" / "tsconfig.json", "{}")
+    write(repo / "tsconfig.json", f'{{"references": [{{"path": "./lib"}}, {{"path": "{path}"}}]}}')
+    write(repo / "lib" / "tsconfig.json", "{}")
+    assert tsc(repo, settings) == [repo / "tsconfig.json", repo / "lib" / "tsconfig.json"]
+
+
+@pytest.mark.parametrize("path", ["//host/share/a", r"\\\\host\\share", r"\u005c\u005chost\\a", r"\/\/host/a"])
+def test_tsc_is_skipped_for_a_network_path_in_an_untrusted_project(
+    repo: Path, settings: Settings, untrusted_settings: Settings, path: str
+) -> None:
+    write(repo / "tsconfig.json", '{"extends": "./base", // a comment\n "files": []}')
+    write(repo / "base.json", f'{{"compilerOptions": {{"typeRoots": ["{path}"]}}}}')
+    with pytest.raises(ToolError, match="network"):
+        tsc(repo, untrusted_settings)
+    assert tsc(repo, settings) == [repo / "tsconfig.json"]
+
+
+def test_typescript_from_npm_runs_through_node(
+    repo: Path, settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = write(tmp_path / "node" / "node", "")
+    script = write(node.parent / "node_modules/typescript/bin/tsc", "")
+    seen: list[str] = []
+
+    def find(name: str, *_a: object, **_k: object) -> Path:
+        if name == "node":
+            return node
+        raise ToolError(name, "isn't installed")
+
+    def fake_run(argv: Sequence[str | Path], **_kw: object) -> Result:
+        seen.extend(map(str, argv))
+        return Result(0, "", "")
+
+    monkeypatch.setattr(checks, "find_tool", find)
+    monkeypatch.setattr(checks, "run", fake_run)
+    write(repo / "tsconfig.json", "{}")
+    next(c for c in checks.CHECKS if c.name == "tsc").run(repo, [repo / "a.ts"], settings)
+    assert [Path(x) for x in seen[:2]] == [node, script]
+
+
+@pytest.mark.parametrize("neighbour", ["rustup", "cargo"])
+def test_a_toolchain_is_named_only_for_rustup(
+    repo: Path, untrusted_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, neighbour: str
+) -> None:
+    program = write(tmp_path / "rust" / "rustfmt", "")
+    write(program.with_name(neighbour), "")
+    monkeypatch.setattr(formatters, "find_tool", lambda *_a, **_k: program)
+    formatter = formatters.pick_formatter(repo / "a.rs", untrusted_settings)
+    assert formatter is not None
+    assert ("+stable" in formatter.arguments(repo / "a.rs", None, untrusted_settings)) is (neighbour == "rustup")

@@ -1,21 +1,18 @@
 /** Decides whether a shell command should be stopped. */
-import { type Shell, split } from "./split.ts";
-
-export { type Shell, split } from "./split.ts";
+import { type Command, commands, program, type Shell } from "./shell.ts";
 
 export type Options = {
-  /** The current branch, for a push that doesn't name one. */
-  branch: string | undefined;
+  /** The current branch of each folder that `pushFolders` returned. */
+  branches: ReadonlyMap<string, string>;
   extra: RegExp | undefined;
   off: readonly string[];
 };
 
 export type Finding = { rule: string; reason: string };
 
-type Git = { command: string; args: string[]; config: string[]; locks: boolean };
+type Git = { command: string; args: string[]; config: string[]; folder: string; locks: boolean };
 
 const MAIN = new Set(["main", "master"]);
-const PREFIXES = new Set(["sudo", "command", "env", "time", "exec", "nohup", "then", "do", "else", "if", "while", "!"]);
 const FALSE = /^(false|no|off|0|)$/i;
 const REASONS = {
   "git-bypass":
@@ -36,45 +33,72 @@ export function check(command: string, shell: Shell, options: Options): Finding 
       reason: "This matches the user's own pattern for commands to stop. Ask the user before trying another way.",
     };
   }
-  for (const pipeline of split(command, shell)) {
-    const parts = pipeline.map(withoutPrefix);
-    const found = findRule(parts, shell, options);
+  for (const { parts, shell: inner, folder, branch } of trace(command, shell)) {
+    const found = findRule(parts, inner, options.off, branch ?? options.branches.get(folder));
     if (found) return { rule: found, reason: REASONS[found] };
   }
   return undefined;
 }
 
-function findRule(parts: string[][], shell: Shell, options: Options): Rule | undefined {
-  const isOn = (rule: Rule) => !options.off.includes(rule);
+/** Returns the folders whose branch matters. An empty one is the folder the command starts in. */
+export function pushFolders(command: string, shell: Shell): string[] {
+  const pushes = trace(command, shell).filter(({ parts }) => parts.some((w) => readGit(w)?.command === "push"));
+  return [...new Set(pushes.map(({ folder }) => folder))];
+}
+
+/** Adds the folder each command runs in, and the branch if an earlier command chose it. */
+function trace(command: string, shell: Shell): (Command & { folder: string; branch: string | undefined })[] {
+  let current = "";
+  let branch: string | undefined;
+  return commands(command, shell).map((c) => {
+    const words = c.parts[0] ?? [];
+    if (/^(cd|chdir|pushd|sl|set-location|push-location)$/.test(program(words))) {
+      current = join(current, words.slice(1).find((w) => !w.startsWith("-")) ?? "~");
+      branch = undefined;
+    }
+    const git = readGit(words);
+    if (git?.command === "switch" || git?.command === "checkout") branch = chosenBranch(git.args) ?? branch;
+    return git?.folder
+      ? { ...c, folder: join(current, git.folder), branch: undefined }
+      : { ...c, folder: current, branch };
+  });
+}
+
+function join(folder: string, next: string): string {
+  return folder === "" || /^([\\/~]|[a-z]:)/i.test(next) ? next : `${folder}/${next}`;
+}
+
+function chosenBranch(args: string[]): string | undefined {
+  const created = args.findIndex((a) => /^(-[bBcC]|--(force-)?create|--orphan)$/.test(a));
+  if (created >= 0) return args[created + 1];
+  // `git checkout main file` and `git checkout -- file` change files.
+  return args.length === 1 ? args[0] : undefined;
+}
+
+function findRule(
+  parts: string[][],
+  shell: Shell,
+  off: readonly string[],
+  branch: string | undefined,
+): Rule | undefined {
+  const isOn = (rule: Rule) => !off.includes(rule);
   for (const [i, words] of parts.entries()) {
     const git = readGit(words);
     if (git && isOn("git-bypass") && skipsChecks(git)) return "git-bypass";
     if (git && isOn("git-pipe") && takesLock(git) && parts.slice(i + 1).some(stopsEarly)) return "git-pipe";
-    if (git?.command === "push" && isOn("force-push") && rewritesMain(git.args, options.branch)) return "force-push";
+    if (git?.command === "push" && isOn("force-push") && rewritesMain(git.args, branch)) return "force-push";
     if (isOn("delete-root") && deletesRoot(words, shell)) return "delete-root";
   }
   return undefined;
 }
 
-/** Drops `FOO=1`, `sudo` and other words in front of the program. */
-function withoutPrefix(words: string[]): string[] {
-  const start = words.findIndex((w) => !(PREFIXES.has(w) || /^\w+=/.test(w)));
-  return start < 0 ? [] : words.slice(start);
-}
-
-function program(words: string[]): string {
-  return (words[0] ?? "")
-    .replace(/^.*[\\/]/, "")
-    .replace(/\.exe$/i, "")
-    .toLowerCase();
-}
-
 function readGit(words: string[]): Git | undefined {
   if (program(words) !== "git") return undefined;
-  const git: Git = { command: "", args: [], config: [], locks: true };
+  const git: Git = { command: "", args: [], config: [], folder: "", locks: true };
   for (let i = 1; i < words.length; i += 1) {
     const word = words[i] ?? "";
     if (word === "-c") git.config.push(words[i + 1] ?? "");
+    if (word === "-C") git.folder = join(git.folder, words[i + 1] ?? "");
     if (/^(-c|-C|--git-dir|--work-tree|--namespace)$/.test(word)) i += 1;
     else if (word === "--no-optional-locks") git.locks = false;
     else if (!word.startsWith("-")) return { ...git, command: word, args: words.slice(i + 1) };
@@ -82,8 +106,16 @@ function readGit(words: string[]): Git | undefined {
   return git;
 }
 
-/** Returns the options and the other words. `values` are the letters whose option takes a value. */
-function readOptions(args: string[], values: string, longValues: RegExp): { flags: string[]; rest: string[] } {
+/**
+ * Returns the options and the other words. `values` are the letters whose option takes a value, and `attached` the ones
+ * whose value can only be in the same word.
+ */
+function readOptions(
+  args: string[],
+  values: string,
+  longValues: RegExp,
+  attached = "",
+): { flags: string[]; rest: string[] } {
   const flags: string[] = [];
   const rest: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -94,9 +126,9 @@ function readOptions(args: string[], values: string, longValues: RegExp): { flag
       if (longValues.test(arg)) i += 1;
     } else if (arg.length > 1 && arg.startsWith("-")) {
       const letters = arg.slice(1);
-      const value = [...letters].findIndex((c) => values.includes(c));
+      const value = [...letters].findIndex((c) => (values + attached).includes(c));
       flags.push(...[...(value < 0 ? letters : letters.slice(0, value))].map((c) => `-${c}`));
-      if (value === letters.length - 1) i += 1;
+      if (value === letters.length - 1 && values.includes(letters.slice(-1))) i += 1;
     } else {
       rest.push(arg);
     }
@@ -110,14 +142,19 @@ function skipsChecks(git: Git): boolean {
     return /^(commit|tag)\.gpgsign$/i.test(key) ? FALSE.test(value) : /^core\.hookspath$/i.test(key);
   };
   if (git.command === "config") {
-    return git.args.some((arg, i) => /^(commit|tag)\.gpgsign$/i.test(arg) && FALSE.test(git.args[i + 1] ?? "true"));
+    return git.args.some((arg, i) => {
+      const value = git.args[i + 1] ?? "true";
+      // A project's own hooks folder is fine. One that can't hold hooks turns them off.
+      if (/^core\.hookspath$/i.test(arg)) return /^(\/dev\/null|nul|)$/i.test(value);
+      return /^(commit|tag)\.gpgsign$/i.test(arg) && FALSE.test(value);
+    });
   }
   if (!/^(commit|push|merge|rebase|am|cherry-pick|revert|pull|tag)$/.test(git.command)) return false;
   if (git.config.some(isOff)) return true;
   const isCommit = git.command === "commit";
   const long = /^--(message|file|author|date|template|reuse-message|reedit-message|fixup|squash|trailer|push-option)$/;
-  const { flags } = readOptions(git.args, isCommit ? "mFCctSu" : "mFCosX", long);
-  return flags.some((f) => f === "--no-verify" || f === "--no-gpg-sign" || (isCommit && f === "-n"));
+  const { flags } = readOptions(git.args, isCommit ? "mFCct" : "mFosX", long, isCommit ? "Su" : "SC");
+  return flags.some((f) => /^--no-(veri(f|fy)?|g(p(g(-(s(i(gn?)?)?)?)?)?)?)$/.test(f) || (isCommit && f === "-n"));
 }
 
 function takesLock(git: Git): boolean {
@@ -149,20 +186,24 @@ function deletesRoot(words: string[], shell: Shell): boolean {
   const isDelete = name === "rm" || (shell === "powershell" && /^(remove-item|ri|del|erase|rd|rmdir)$/.test(name));
   if (!isDelete) return false;
   const recursive =
-    shell === "powershell" ? /^-r(e(c(u(r(s(e)?)?)?)?)?)?$|^-(rf|fr)$/i : /^-[a-z]*r[a-z]*$|^--recursive$/i;
-  return words.some((w) => recursive.test(w)) && words.slice(1).some((w) => !w.startsWith("-") && isRoot(w));
+    shell === "powershell" ? /^-r(e(c(u(r(s(e)?)?)?)?)?)?(:\$true)?$|^-(rf|fr)$/i : /^-[a-z]*r[a-z]*$|^--recursive$/i;
+  const targets = words.slice(1).flatMap((w) => (shell === "powershell" ? w.split(",") : [w]));
+  return words.some((w) => recursive.test(w)) && targets.some((w) => !w.startsWith("-") && isRoot(w));
 }
 
 function isRoot(word: string): boolean {
   const path = word
     .replaceAll("\\", "/")
-    .replace(/^(\$HOME|\$\{HOME\}|\$env:(USERPROFILE|HOME)|\$\{env:(USERPROFILE|HOME)\}|%USERPROFILE%)(?=\/|$)/i, "~");
+    .replace(/^(\$HOME|\$\{HOME\}|\$env:(USERPROFILE|HOME)|\$\{env:(USERPROFILE|HOME)\}|%USERPROFILE%)(?=\/|$)/i, "~")
+    // WSL has the drives here.
+    .replace(/^\/mnt(?=\/[a-z](\/|$))/i, "")
+    .replace(/(\/\*?)+$/, (end) => (end.length === word.length ? "/" : ""));
   const isAbsolute = path.startsWith("/");
   const parts: string[] = [];
   for (const part of path.split("/")) {
     if (part === ".." && parts.length === 0) return isAbsolute;
     if (part === "..") parts.pop();
-    else if (part !== "" && part !== "." && part !== "*") parts.push(part);
+    else if (part !== "" && part !== ".") parts.push(part);
   }
   const [first, ...others] = parts;
   if (first === undefined) return isAbsolute || path.startsWith("~");
@@ -171,5 +212,6 @@ function isRoot(word: string): boolean {
   const isDrive = /^[a-z]:$/i.test(first) || (isAbsolute && /^[a-z]$/i.test(first));
   const [top, ...below] = isDrive ? others : parts;
   if (top === undefined) return true;
+  if (isAbsolute && top === "root" && below.length === 0) return true;
   return (isDrive || isAbsolute) && /^(users|home)$/i.test(top) && below.length <= 1;
 }

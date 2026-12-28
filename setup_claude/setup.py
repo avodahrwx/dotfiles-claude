@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -165,6 +166,8 @@ class Setup:
                 run = partial(self._install, state.plugins, plugin, [*PLUGIN, "install", plugin])
                 plan.steps.append(Step(f"Install the plugin {plugin}", run))
         self._plan_goodbyes(plan, wanted, markets, plugins)
+        if any(p not in wanted.plugins for p in state.plugins):
+            plan.steps.append(Step("", partial(self._install_again, plan, wanted.plugins)))
 
     def _plan_goodbyes(self, plan: Plan, wanted: Wanted, markets: set[str], plugins: set[str]) -> None:
         """Uninstall what the list no longer names."""
@@ -272,8 +275,9 @@ class Setup:
     def _delete_rule(self, name: str) -> None:
         file = self._rule_file(name)
         file.unlink(missing_ok=True)
-        if file.parent.exists() and not any(file.parent.iterdir()):
-            file.parent.rmdir()
+        if not (file.parent.is_symlink() or file.parent.is_junction()):
+            with contextlib.suppress(OSError):  # it holds other rules
+                file.parent.rmdir()
         self._forget_rule(name)
 
     def _forget_rule(self, name: str) -> None:
@@ -298,6 +302,14 @@ class Setup:
         record.remove(name)
         self.state.save()
 
+    def _install_again(self, plan: Plan, wanted: list[str]) -> None:
+        """Bring back what went along with a bundle although the list names it."""
+        left = {str(p["id"]) for p in self._ask("claude", "plugin", "list", "--json")}
+        for plugin in wanted:
+            if plugin not in left:
+                self._install(self.state.plugins, plugin, [*PLUGIN, "install", plugin])
+                plan.notes.append(f"{plugin} went along with a bundle, so it was installed again.")
+
     def _remove_marketplace(self, plan: Plan, name: str) -> None:
         """Look again first: only now is it clear which plugins went along with a bundle."""
         if _uses(name, {str(p["id"]) for p in self._ask("claude", "plugin", "list", "--json")}):
@@ -309,14 +321,23 @@ class Setup:
     def _write_settings(self, wanted: Callable[[Json, bool], dict[str, Json]]) -> None:
         now = files.read_json(self.settings_file)
         merged = self._merge(now, wanted(now, False))  # noqa: FBT003 - named in the type of `wanted`
-        if _comparable(merged.record) != _comparable(self.state.settings):
-            self.state.settings = merged.record
+        old = self.state.settings
+        if _order_free(now) != _order_free(merged.settings):
+            # Until the file is written, the record covers what's in it now and what's about to be.
+            self._record_settings(_both(old, merged.record))
+            try:
+                if self.settings_file.exists():
+                    self._back_up()
+                files.write(self.settings_file, files.to_bytes(merged.settings))
+            except Exception:
+                self._record_settings(old)
+                raise
+        self._record_settings(merged.record)
+
+    def _record_settings(self, record: dict[str, SettingsRecord]) -> None:
+        if _comparable(record) != _comparable(self.state.settings):
+            self.state.settings = record
             self.state.save()
-        if _order_free(now) == _order_free(merged.settings):
-            return
-        if self.settings_file.exists():
-            self._back_up()
-        files.write(self.settings_file, files.to_bytes(merged.settings))
 
     def _back_up(self) -> None:
         folder = self.claude_dir / "dotfiles-claude" / "backups"
@@ -344,13 +365,14 @@ class Setup:
                 lines.append(f"{file.name} was edited.")
         now = files.read_json(self.settings_file)
         lines += self._merge(now, {n: r.wanted for n, r in state.settings.items()}).notes
-        if state.plugins:
-            lines += self.python_problems()
+        lines += self.python_problems()
         lines += self._stray_notes(now)
         return lines
 
     def python_problems(self) -> list[str]:
         """Name the plugins whose Python doesn't work here. The setting may come from another computer."""
+        if not self.state.plugins:
+            return []
         now = files.read_json(self.settings_file)
         configs = cast("dict[str, dict[str, Json]]", now.get("pluginConfigs", {}))
         problems = []
@@ -365,8 +387,11 @@ class Setup:
                     check=True,
                 )
                 version = tuple(int(x) for x in done.stdout.split())
-            except (OSError, ValueError, subprocess.SubprocessError):
-                problems.append(f"{plugin} can't start Python as {python}.")
+            except subprocess.TimeoutExpired:
+                problems.append(f"{plugin}: Python as {python} gave no answer in 20 seconds, so it wasn't checked.")
+                continue
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                problems.append(f"{plugin} can't start Python as {python} ({e}).")
                 continue
             if version < OLDEST_PYTHON:
                 problems.append(f"{plugin} needs Python 3.12 or later, and {python} is older.")
@@ -430,6 +455,24 @@ def _names(record: dict[str, SettingsRecord]) -> list[str]:
         for c in r.changes
         if c.kind != "group"
     ]
+
+
+def _both(old: dict[str, SettingsRecord], new: dict[str, SettingsRecord]) -> dict[str, SettingsRecord]:
+    """Return the new record, with what only the old one has."""
+    both = dict(new)
+    for name, record in old.items():
+        if name not in new:
+            both[name] = record
+            continue
+        have = {_place(c) for c in new[name].changes}
+        both[name] = SettingsRecord(
+            new[name].wanted, [*new[name].changes, *(c for c in record.changes if _place(c) not in have)]
+        )
+    return both
+
+
+def _place(change: Change) -> object:
+    return change.path if change.kind == "value" else (change.path, repr(change.value))
 
 
 def _comparable(record: dict[str, SettingsRecord]) -> object:

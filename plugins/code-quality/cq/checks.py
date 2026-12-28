@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from hashlib import sha256
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cq.data import as_int, as_list, as_str, dig, parse
+from cq.formatters import find_script
 from cq.linters import Problem
 from cq.project import find_config, folders_up, is_trusted, read_toml, repo_root
 from cq.tools import ToolError, find_tool, run
@@ -26,6 +28,8 @@ JAVASCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs"})
 C_HEADERS = frozenset({".h", ".hpp"})
 CARGO_FAILED = 101
 MISSING_IMPORT = "import-not-found"
+# A JSON string that starts with two slashes of either kind, however they're escaped.
+NETWORK_PATH = re.compile(r'"(?:\\\\|\\/|/|\\u00(?:5c|2f)){2}', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -123,12 +127,17 @@ def _tsconfig_root(path: Path, s: Settings) -> Path | None:
 
 
 def _tsc(root: Path, files: Sequence[Path], s: Settings) -> list[Problem]:
-    exe = find_tool("tsc", s, repo=repo_root(files[0], s))
+    repo = repo_root(files[0], s)
+    if not is_trusted(files[0], s) and _names_network(root / "tsconfig.json", repo or root):
+        # On Windows, only looking at such a path sends the user's sign-in to that server.
+        name = "tsc"
+        raise ToolError(name, "was skipped, because the config of this untrusted project names a network path")
+    program = _tsc_program(repo, s)
     problems: set[Problem] = set()
-    for config in _with_references(root / "tsconfig.json"):
+    for config in _configs(root / "tsconfig.json", repo or root, "references"):
         # `composite` projects always write build info, so it goes outside the project.
         info = s.dotnet_dir.parent / "tsc" / f"{sha256(str(config).encode()).hexdigest()[:16]}.tsbuildinfo"
-        argv = [exe, "-p", config, "--noEmit", "--pretty", "false", "--incremental", "--tsBuildInfoFile", info]
+        argv = [*program, "-p", config, "--noEmit", "--pretty", "false", "--incremental", "--tsBuildInfoFile", info]
         result = run(argv, cwd=root, timeout=s.time_left(), ok=(0, 1, 2))
         found = re.findall(r"^(.+?)\((\d+),\d+\): error (TS\d+): (.+)$", result.out, re.MULTILINE)
         if result.code and not found:
@@ -138,8 +147,28 @@ def _tsc(root: Path, files: Sequence[Path], s: Settings) -> list[Problem]:
     return sorted(problems)
 
 
-def _with_references(config: Path) -> list[Path]:
-    """Return the config and every config it refers to. The main one often covers no files itself."""
+def _tsc_program(repo: Path | None, s: Settings) -> list[Path]:
+    """Return tsc, or node with the script from npm, whose `tsc.cmd` can't be started safely."""
+    try:
+        return [find_tool("tsc", s, repo=repo)]
+    except ToolError as missing:
+        try:
+            node = find_tool("node", s, repo=repo)
+        except ToolError:
+            raise missing from None
+        script = find_script(node, "typescript/bin/tsc")
+        if script is None:
+            raise
+        return [node, script]
+
+
+def _names_network(config: Path, inside: Path) -> bool:
+    texts = (_read(c) for c in _configs(config, inside, "references", "extends"))
+    return any(NETWORK_PATH.search(text) for text in texts)
+
+
+def _configs(config: Path, inside: Path, *keys: str) -> list[Path]:
+    """Return the config and every config in the project that it names. The main one often covers no files itself."""
     todo = [config]
     seen: list[Path] = []
     while todo:
@@ -147,12 +176,33 @@ def _with_references(config: Path) -> list[Path]:
         if current in seen or not current.is_file():
             continue
         seen.append(current)
-        text = current.read_text(encoding="utf-8", errors="replace")
-        for block in re.findall(r'"references"\s*:\s*\[(.*?)\]', text, re.DOTALL):
-            for name in re.findall(r'"path"\s*:\s*"([^"]+)"', block):
-                target = (current.parent / name).resolve()
-                todo.append(target / "tsconfig.json" if target.is_dir() else target)
+        text = _read(current)
+        names: list[str] = []
+        if "references" in keys:
+            for block in re.findall(r'"references"\s*:\s*\[(.*?)\]', text, re.DOTALL):
+                names += re.findall(r'"path"\s*:\s*"([^"]+)"', block)
+        if "extends" in keys:
+            for value in re.findall(r'"extends"\s*:\s*("[^"]+"|\[.*?\])', text, re.DOTALL):
+                names += re.findall(r'"([^"]+)"', value)
+        for name in names:
+            target = _inside(current.parent, name, inside)
+            if target:
+                with_suffix = target.with_name(f"{target.name}.json")
+                todo += [target / "tsconfig.json"] if target.is_dir() else [target, with_suffix]
     return seen
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _inside(folder: Path, name: str, inside: Path) -> Path | None:
+    """Return the path a config names if it's in the project. Others are refused before anything opens them."""
+    name = name.replace("\\", "/")
+    if name.startswith("/") or ":" in name:
+        return None
+    path = Path(os.path.normpath(folder / name))
+    return path if path.is_relative_to(inside) else None
 
 
 def _compile_database(path: Path, s: Settings) -> Path | None:

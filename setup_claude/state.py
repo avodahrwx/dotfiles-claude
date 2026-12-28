@@ -39,6 +39,14 @@ class State:
         """Read the record, or start an empty one."""
         file = claude_dir / "dotfiles-claude" / "state.json"
         data = files.read_json(file)
+        try:
+            return cls._from_json(file, data)
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
+            msg = f"{file} is damaged, so nothing was changed. Restore it from a backup, or delete it to start over."
+            raise files.SetupError(msg) from e
+
+    @classmethod
+    def _from_json(cls, file: Path, data: Json) -> Self:
         settings = cast("dict[str, dict[str, object]]", data.get("settings", {}))
         return cls(
             file=file,

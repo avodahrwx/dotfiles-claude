@@ -9,6 +9,7 @@ import pytest
 
 from setup_claude import files
 from setup_claude.cli import main
+from setup_claude.programs import RealPrograms
 from setup_claude.setup import Setup, SetupError
 from tests.fakes import FakePrograms
 
@@ -297,3 +298,86 @@ def test_main_prints_the_plan(pc: Computer, capsys: pytest.CaptureFixture[str]) 
     assert main(["apply", str(pc.list), *where]) == 0
     assert "Nothing to change" in capsys.readouterr().out
     assert [f.name for f in (pc.claude / "rules").iterdir()] == ["wsl.md"]
+
+
+def test_a_failed_write_can_be_tried_again(pc: Computer, monkeypatch: pytest.MonkeyPatch) -> None:
+    pc.apply("display", "both")
+    before = pc.settings
+    write = files.write
+
+    def locked(path: Path, data: bytes) -> None:
+        if path.name == "settings.json":
+            raise PermissionError(path)
+        write(path, data)
+
+    with monkeypatch.context() as m:
+        m.setattr(files, "write", locked)
+        with pytest.raises(PermissionError):
+            pc.apply("both")
+    assert pc.settings == before
+    pc.apply("both")
+    assert "tui" not in pc.settings
+    pc.apply()
+    assert pc.settings == {}
+
+
+def test_a_run_killed_before_the_write_can_be_undone(pc: Computer, monkeypatch: pytest.MonkeyPatch) -> None:
+    pc.apply("display")
+    write = files.write
+
+    def killed(path: Path, data: bytes) -> None:
+        if path.name == "settings.json":
+            monkeypatch.setattr(files, "write", killed_all)
+            raise KeyboardInterrupt
+        write(path, data)
+
+    def killed_all(_path: Path, _data: bytes) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(files, "write", killed)
+    with pytest.raises(KeyboardInterrupt):
+        pc.apply()
+    monkeypatch.setattr(files, "write", write)
+    pc.apply()
+    assert pc.settings == {}
+
+
+def test_a_rules_folder_that_is_a_link_stays(pc: Computer) -> None:
+    real = pc.claude.parent / "my rules"
+    real.mkdir()
+    try:
+        (pc.claude / "rules").symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't make symlinks")
+    pc.apply("both")
+    pc.apply()
+    assert (pc.claude / "rules").is_symlink()
+    assert pc.settings == {}
+
+
+def test_a_damaged_record_is_named(pc: Computer) -> None:
+    pc.write("dotfiles-claude/state.json", '{"settings": {"display": {}}}')
+    with pytest.raises(SetupError, match=r"state\.json"):
+        pc.setup()
+
+
+def test_a_list_of_pieces_does_not_need_claude(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pc.list.write_text('pieces = ["display"]\n', encoding="utf-8")
+    monkeypatch.setenv("PATH", "")
+    assert main(["apply", str(pc.list), "--claude-dir", str(pc.claude), "--pieces", str(pc.pieces)]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_the_list_may_be_in_the_home_folder(pc: Computer, monkeypatch: pytest.MonkeyPatch) -> None:
+    pc.list.write_text('pieces = ["wsl"]\n', encoding="utf-8")
+    monkeypatch.setenv("HOME", str(pc.list.parent))
+    monkeypatch.setenv("USERPROFILE", str(pc.list.parent))
+    assert main(["plan", "~/list.toml", "--claude-dir", str(pc.claude), "--pieces", str(pc.pieces)]) == 0
+
+
+def test_the_usual_folder_is_not_mixed_with_another(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert "CLAUDE_CONFIG_DIR" not in RealPrograms(Path.home() / ".claude").env
+    assert RealPrograms(tmp_path / "x").env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "x")
