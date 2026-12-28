@@ -20,3 +20,4 @@ Later that day, after a security review:
 - window-guard 1.0.1: reads redirects the same way.
 - command-guard 1.0.2: a switch to `main` counts for a later push in any folder. A switch in a pipe or in the background
   doesn't hide the branch from before.
+- notify 1.0.1: shows a normal Windows notification on Windows. Windows Terminal ignored the old one, so nothing appeared.

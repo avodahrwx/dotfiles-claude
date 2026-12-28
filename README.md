@@ -12,7 +12,7 @@ settings can't be shipped in a plugin, so a small script adds those, and it can 
 | `code-quality` | Formats and lints every file Claude edits, and checks types when Claude finishes. Problems go back to Claude to fix. | Python 3.12, and the tools for your languages |
 | `command-guard` | Stops commands that skip commit signing or Git hooks, force-push the main branch, or delete a home folder. | |
 | `doc-preview` | Opens new specs and plans in your Markdown app. | |
-| `notify` | Shows a notification when Claude needs you or is done. | A terminal that supports them |
+| `notify` | Shows a notification when Claude needs you or is done. | Windows, or a terminal that supports them |
 | `window-guard` | Asks before a command opens a window, so it can't take the keyboard while you type. | |
 | `everything` | Installs the five above. | |
 

@@ -47,7 +47,7 @@ No open questions. The design was approved on 2026-12-28. The proposed choices a
 | D13 | Our own command guard or an existing one | proposed | Our own, small                                    |
 | D14 | The memory system                     | selected    | An optional piece, without any notes              |
 | D15 | How rules and settings are grouped    | proposed    | One folder per piece, holding either or both      |
-| D16 | How `notify` works                    | proposed    | A one-line shell hook                             |
+| D16 | How `notify` works                    | selected    | A shell hook, with Windows' own notifications     |
 | D17 | How `window-guard` asks               | selected    | A question inside Claude                          |
 
 ### D12: Ideas to take from other configs
@@ -127,11 +127,14 @@ installed mods.
 
 | Option                              | Pros                                               | Cons                                                              |
 | ----------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------- |
-| **A one-line shell hook** (*proposed*) | Gets every event; nothing to install            | Fixed messages; needs Git Bash on Windows and a terminal that shows notifications |
+| **A shell hook that shows a Windows notification on Windows** (*selected*) | Gets every event; nothing to install; works in every Windows terminal | Fixed messages; needs Git Bash on Windows; about 0.3 s per notification; adds a registry key |
+| A shell hook that only uses the terminal | One small script for every system               | Shows nothing in Windows Terminal 1.25                            |
+| BurntToast on Windows               | Worked before                                      | A module to install; slower to start                              |
 | A mod                               | Same language as the other hooks                   | Only knows when a turn ends, not when Claude waits for permission |
 | Python                              | Can show Claude's own message                      | Needs Python for three fixed sentences                            |
 
-**Why:** the reasoning is mine. It keeps what you approved the mods for, which is that nothing has to be installed.
+**Why:** you chose Windows notifications after the terminal-only version showed nothing in Windows Terminal. Making them without
+BurntToast is my choice: it keeps what you approved the mods for, which is that nothing has to be installed.
 
 ### D17: How `window-guard` asks
 
@@ -341,8 +344,8 @@ Three hooks become mods, `notify` becomes a shell hook, and `code-quality` stays
   separated as in `PATH`. It starts
   empty, so by default no project's code runs. Everything it remembers moves to the plugin's data folder. Finding and stopping
   programs gets a macOS and Linux version.
-- **notify:** sends the notification through the terminal, which Claude Code supports for hooks. If Windows Terminal doesn't
-  show these well, Windows keeps today's BurntToast version.
+- **notify:** shows a normal Windows notification on Windows, made by Windows PowerShell. On other systems it goes through the
+  terminal, which Claude Code supports for hooks (D16).
 - **window-guard:** asks inside Claude (D17). The words that skip the question no longer name your own test scripts; they
   become an option.
 - **doc-preview:** the program is an option. Without one, it uses Typora if it's there, then the system's default app.
